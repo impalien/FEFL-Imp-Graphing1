@@ -14,8 +14,8 @@ jobs:
         env:
           ONESIGNAL_APP_ID: ${{ secrets.ONESIGNAL_APP_ID }}
           ONESIGNAL_API_KEY: ${{ secrets.ONESIGNAL_API_KEY }}
-          SITE_URL: https://YOURNAME.github.io/FEFL-Imp-Graphing1/
-          FEED_URL: https://fantasy.efl.com/PUT-THE-PLAYERS-JSON-URL-HERE
+          SITE_URL: https://impalien.github.io/FEFL-Imp-Graphing1/
+          FEED_URL: https://impalien.github.io/FEFL-Imp-Graphing1/data/players.json 
       - run: |
           git config user.name bot && git config user.email bot@users.noreply.github.com
           git add data/notify-last.json && (git diff --cached --quiet || git commit -m "notify snapshot" && git push)
