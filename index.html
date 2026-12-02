@@ -1211,7 +1211,7 @@ function impLev(a,b){const m=a.length,n=b.length;let p=[];for(let j=0;j<=n;j++)p
 /* ---- push notification preferences ---- */
 const PNT=[['inj','Injury and availability news','One of your players is ruled out or doubtful',1],['lin','Lineups confirmed','Your players start or are benched',1],['ko','Game start','A club you own kicks off',0],['gl','Your player scores','Goal and assist are sent as one message',1],['as','Your player assists','',1],['gc','Your keeper or defender concedes','Can cost clean sheet points',1],['cs','Clean sheet at full time','Your keeper or defenders',1],['pen','Penalty awarded, missed or saved','',1],['rc','Red card','',1],['sus','One yellow from a ban','',1],['yc','Any yellow card','',0],['sub','Your player subbed on or off','',0],['kp','Key passes and big chances','',0],['oth','Goals with none of your players involved','',0],['ht','Half time','',0],['ft','Full-time points summary','',1]];
 function PNS(){let s={};try{s=JSON.parse(localStorage.getItem('fefl_push')||'{}')}catch(_){}s.t=s.t||{};PNT.forEach(x=>{if(s.t[x[0]]==null)s.t[x[0]]=x[3]});return s}
-const ONESIGNAL_APP_ID='';
+const ONESIGNAL_APP_ID='190639bd-9412-43e2-9ef8-bf04880c2c1a';
 function pnOS(f){if(!ONESIGNAL_APP_ID)return false;window.OneSignalDeferred=window.OneSignalDeferred||[];OneSignalDeferred.push(async OS=>{try{await f(OS)}catch(_){}});return true}
 pnOS(OS=>OS.init({appId:ONESIGNAL_APP_ID}));
 function pnPerm(on){if(!pnOS(async OS=>{if(on){await OS.Notifications.requestPermission();pnSync()}else await OS.User.PushSubscription.optOut()})&&on&&window.Notification&&Notification.permission=='default'){try{Notification.requestPermission()}catch(_){}}}
