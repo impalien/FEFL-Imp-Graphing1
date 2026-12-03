@@ -1,0 +1,65 @@
+// Runs inside the collector workflow, right after a collection.
+// 1) uploads the fresh data to the live host, 2) tells the Worker the kickoff times, 3) sends push notifications for what changed.
+import fs from 'node:fs';
+const E = process.env, LIVE = (E.LIVE_URL || '').replace(/\/$/, ''), KEY = E.PUBLISH_KEY, SITE = E.SITE_URL;
+const OS = E.ONESIGNAL_URL || 'https://api.onesignal.com/notifications?c=push';
+if (!LIVE || !KEY) { console.log('LIVE_URL or PUBLISH_KEY missing: nothing published'); process.exit(1); }
+const raw = fs.readFileSync(E.STATS_FILE || 'data/fefl-stats.json', 'utf8'), D = JSON.parse(raw);
+const put = (kind, body) => fetch(`${LIVE}/publish?kind=${kind}`, { method: 'PUT', headers: { 'x-key': KEY }, body })
+  .then(r => { if (!r.ok) throw new Error(`publish ${kind}: ${r.status}`); });
+
+await put('stats', raw);
+const now = Date.now(), ks = new Set();
+for (const r of D.fx || []) for (const g of r.g || []) {
+  const t = g[3] && Date.parse(g[3]);
+  if (t && isFinite(t) && !/postpon|cancel|abandon|void/i.test(g[4] || '') && t > now - 2 * 864e5 && t < now + 21 * 864e5) ks.add(t);
+}
+await put('sched', JSON.stringify([...ks].sort((a, b) => a - b)));
+
+// ---- what changed since last time ----
+const num = v => +v || 0, pick = (p, ...k) => { for (const x of k) if (p[x] != null) return num(p[x]); return 0 };
+const C = Object.fromEntries((D.clubs || []).map(c => [c.id, c.name]));
+const P = {}, cur = {}, G = {};
+for (const p of D.players || []) { P[p.id] = p; cur[p.id] = [num(p.g), num(p.a), num(p.cs), pick(p, 'yc', 'yellow', 'yellowCards'), pick(p, 'rc', 'red', 'redCards'), pick(p, 'ps', 'pensSaved')]; }
+for (const r of D.fx || []) for (const g of r.g || []) if (g[5] != null && g[6] != null) G[g[0]] = [+g[5], +g[6], g[1], g[2]];
+const body = JSON.stringify({ p: cur, g: G });
+const sr = await fetch(`${LIVE}/snap`, { headers: { 'x-key': KEY } });
+const prev = sr.ok ? JSON.parse(await sr.text()) : null;
+if (!prev) { await put('snap', body); console.log('baseline saved'); process.exit(0); }
+
+const ids = Object.keys(cur).filter(id => prev.p[id]);
+const up = (id, i) => cur[id][i] > prev.p[id][i];
+const sn = p => String(p.n).trim().split(/\s+/).pop();
+const ev = [], gs = ids.filter(id => up(id, 0)), as = ids.filter(id => up(id, 1)), used = new Set();
+for (const id of gs) {
+  const a = as.find(k => k != id && !used.has(k) && P[k].c === P[id].c); if (a) used.add(a);
+  ev.push([sn(P[id]) + ' scored' + (a ? ` (assist: ${sn(P[a])})` : ''), 'gl', id]);
+  if (a) ev.push([`${sn(P[a])} assisted ${sn(P[id])}`, 'as', a, [id]]);   // owners of both players get one message, not two
+}
+for (const a of as) if (!used.has(a)) ev.push([sn(P[a]) + ' assisted', 'as', a]);
+for (const id of ids) {
+  if (up(id, 3)) ev.push([sn(P[id]) + ' booked', 'yc', id]);
+  if (up(id, 4)) ev.push([sn(P[id]) + ' sent off', 'rc', id]);
+  if (up(id, 5)) ev.push([sn(P[id]) + ' saved a penalty', 'pen', id]);
+}
+const conceded = new Set();
+for (const m in G) { const a = prev.g[m]; if (!a) continue; if (G[m][1] > a[1]) conceded.add(G[m][2]); if (G[m][0] > a[0]) conceded.add(G[m][3]); }
+for (const id of ids) if (conceded.has(P[id].c) && /^(GK|DEF)/i.test(P[id].p || '') && P[id].r != null) ev.push([`Goal conceded: ${sn(P[id])} loses clean sheet points`, 'gc', id]);
+const bells = Object.keys(G).filter(m => prev.g[m] && G[m][0] + G[m][1] > prev.g[m][0] + prev.g[m][1]);
+
+if (ev.length + bells.length > 60) { console.log('Too many changes at once (new season or data reset?): rebasing without sending'); await put('snap', body); process.exit(0); }
+if (!E.ONESIGNAL_APP_ID || !E.ONESIGNAL_API_KEY) { console.log(`${ev.length} events, OneSignal keys not set: not sent`); await put('snap', body); process.exit(0); }
+
+const post = b => fetch(OS, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Key ' + E.ONESIGNAL_API_KEY },
+  body: JSON.stringify({ app_id: E.ONESIGNAL_APP_ID, target_channel: 'push', url: SITE, ...b }) }).then(r => { if (!r.ok) console.log('onesignal', r.status) }).catch(e => console.log(e.message));
+const tag = (key, relation, value) => ({ field: 'tag', key, relation, ...(value ? { value } : {}) });
+const send = (msg, type, own, extra = []) => {
+  const f = [tag('p_' + own, 'exists'), { operator: 'AND' }, tag('n_' + type, '=', '1')];
+  for (const e of extra) f.push({ operator: 'AND' }, tag('p_' + e, 'not_exists'));
+  const h = { headings: { en: 'FEFL Graphing' }, contents: { en: msg } };
+  return Promise.all([post({ filters: f, ...h }), post({ filters: [tag('b_' + own, 'exists'), { operator: 'AND' }, tag('p_' + own, 'not_exists')], ...h })]); // 2nd = bell on a player not in your team
+};
+for (const e of ev) await send(...e);
+for (const m of bells) await post({ filters: [tag('m_' + m, 'exists')], headings: { en: 'Goal' }, contents: { en: `${C[G[m][2]] || 'Home'} ${G[m][0]} - ${G[m][1]} ${C[G[m][3]] || 'Away'}` } });
+await put('snap', body);
+console.log(`sent ${ev.length} player events and ${bells.length} match-bell goals`);
