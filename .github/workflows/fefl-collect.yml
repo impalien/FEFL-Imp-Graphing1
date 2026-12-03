@@ -1,0 +1,57 @@
+name: FEFL collector
+# No schedule here any more. The Cloudflare Worker (fefl-live) decides WHEN to run this, using real kickoff times.
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Collect now'
+        type: boolean
+        default: true
+
+concurrency:
+  group: fefl-collector
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 50
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/cache@v4
+        with:
+          path: fefl-collector/node_modules
+          key: modules-${{ hashFiles('fefl-collector/package.json') }}
+      - name: Install
+        working-directory: fefl-collector
+        run: npm install --no-audit --no-fund
+      - name: Collect
+        working-directory: fefl-collector
+        run: npx tsx src/run.ts --force
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          OUT_FILE: ../data/fefl-stats.json
+      - name: Publish to the live host and send notifications
+        run: node notify.mjs
+        env:
+          LIVE_URL: ${{ vars.LIVE_URL }}
+          PUBLISH_KEY: ${{ secrets.PUBLISH_KEY }}
+          ONESIGNAL_APP_ID: ${{ secrets.ONESIGNAL_APP_ID }}
+          ONESIGNAL_API_KEY: ${{ secrets.ONESIGNAL_API_KEY }}
+          SITE_URL: https://impalien.github.io/FEFL-Imp-Graphing1/
+      - name: Safety copy in the repo (at most every 6 hours)
+        run: |
+          last=$(git log -1 --format=%ct -- data/fefl-stats.json 2>/dev/null || echo 0)
+          if [ $(( $(date +%s) - last )) -gt 21600 ]; then
+            git config user.name "fefl-collector"; git config user.email "actions@users.noreply.github.com"
+            git add data/fefl-stats.json
+            git diff --cached --quiet || { git commit -m "data: safety copy $(date -u +'%Y-%m-%d %H:%M')"; git pull --rebase; git push; }
+          fi
