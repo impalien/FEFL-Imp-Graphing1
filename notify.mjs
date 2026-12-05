@@ -33,18 +33,18 @@ const sn = p => String(p.n).trim().split(/\s+/).pop();
 const ev = [], gs = ids.filter(id => up(id, 0)), as = ids.filter(id => up(id, 1)), used = new Set();
 for (const id of gs) {
   const a = as.find(k => k != id && !used.has(k) && P[k].c === P[id].c); if (a) used.add(a);
-  ev.push([sn(P[id]) + ' scored' + (a ? ` (assist: ${sn(P[a])})` : ''), 'gl', id]);
-  if (a) ev.push([`${sn(P[a])} assisted ${sn(P[id])}`, 'as', a, [id]]);   // owners of both players get one message, not two
+  ev.push([`⚽ ${sn(P[id])} scored` + (a ? ` (assist: ${sn(P[a])})` : ''), 'gl', id]);
+  if (a) ev.push([`🎯 ${sn(P[a])} assisted ${sn(P[id])}'s goal`, 'as', a, [id]]);   // owners of both players get one message, not two
 }
-for (const a of as) if (!used.has(a)) ev.push([sn(P[a]) + ' assisted', 'as', a]);
+for (const a of as) if (!used.has(a)) ev.push([`🎯 ${sn(P[a])} got an assist`, 'as', a]);
 for (const id of ids) {
-  if (up(id, 3)) ev.push([sn(P[id]) + ' booked', 'yc', id]);
-  if (up(id, 4)) ev.push([sn(P[id]) + ' sent off', 'rc', id]);
-  if (up(id, 5)) ev.push([sn(P[id]) + ' saved a penalty', 'pen', id]);
+  if (up(id, 3)) ev.push([`🟨 ${sn(P[id])} was booked`, 'yc', id]);
+  if (up(id, 4)) ev.push([`🟥 ${sn(P[id])} was sent off`, 'rc', id]);
+  if (up(id, 5)) ev.push([`🧤 ${sn(P[id])} saved a penalty`, 'pen', id]);
 }
 const conceded = new Set();
 for (const m in G) { const a = prev.g[m]; if (!a) continue; if (G[m][1] > a[1]) conceded.add(G[m][2]); if (G[m][0] > a[0]) conceded.add(G[m][3]); }
-for (const id of ids) if (conceded.has(P[id].c) && /^(GK|DEF)/i.test(P[id].p || '') && P[id].r != null) ev.push([`Goal conceded: ${sn(P[id])} loses clean sheet points`, 'gc', id]);
+for (const id of ids) if (conceded.has(P[id].c) && /^(GK|DEF)/i.test(P[id].p || '') && P[id].r != null) ev.push([`🥅 ${C[P[id].c] || 'Their club'} conceded: ${sn(P[id])} loses clean sheet points`, 'gc', id]);
 const bells = Object.keys(G).filter(m => prev.g[m] && G[m][0] + G[m][1] > prev.g[m][0] + prev.g[m][1]);
 
 if (ev.length + bells.length > 60) { console.log('Too many changes at once (new season or data reset?): rebasing without sending'); await put('snap', body); process.exit(0); }
@@ -60,6 +60,6 @@ const send = (msg, type, own, extra = []) => {
   return Promise.all([post({ filters: f, ...h }), post({ filters: [tag('b_' + own, 'exists'), { operator: 'AND' }, tag('p_' + own, 'not_exists')], ...h })]); // 2nd = bell on a player not in your team
 };
 for (const e of ev) await send(...e);
-for (const m of bells) await post({ filters: [tag('m_' + m, 'exists')], headings: { en: 'Goal' }, contents: { en: `${C[G[m][2]] || 'Home'} ${G[m][0]} - ${G[m][1]} ${C[G[m][3]] || 'Away'}` } });
+for (const m of bells) await post({ filters: [tag('m_' + m, 'exists')], headings: { en: '⚽ Goal' }, contents: { en: `${C[G[m][2]] || 'Home'} ${G[m][0]} - ${G[m][1]} ${C[G[m][3]] || 'Away'}` } });
 await put('snap', body);
 console.log(`sent ${ev.length} player events and ${bells.length} match-bell goals`);
