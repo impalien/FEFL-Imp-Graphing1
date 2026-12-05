@@ -29,6 +29,22 @@ export function attributeRound(round: RawRound, before: Map<number, PlayerAt>, a
   return out;
 }
 
+/**
+ * What every player did in ONE gameweek (after minus before), double gameweeks included, as arrays in STAT_KEYS order.
+ * Unlike attributeRound this needs no single fixture, so it works for every club. Players who did nothing are left out.
+ */
+export function roundLines(before: Map<number, PlayerAt>, after: Map<number, PlayerAt>): Record<number, number[]> {
+  const out: Record<number, number[]> = {};
+  for (const [id, aft] of after) {
+    const bef = before.get(id);
+    if (!bef) continue;
+    const d = STAT_KEYS.map((k) => aft.s[k] - bef.s[k]);
+    if (d.some((v) => v < 0) || d.every((v) => v === 0)) continue; // a number was corrected downwards, or nothing happened
+    out[id] = d;
+  }
+  return out;
+}
+
 export interface Concede { n: number; pos: Record<Pos, StatLine> }
 
 /** For every club: what the players who faced it did, grouped by their position. Sums plus the number of games behind them. */
