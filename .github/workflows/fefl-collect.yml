@@ -1,5 +1,5 @@
 name: FEFL collector
-# No schedule here any more. The Cloudflare Worker (fefl-live) decides WHEN to run this, using real kickoff times.
+# No schedule here: the Cloudflare Worker (fefl-live) decides WHEN to run this, from the real kickoff times (nothing overnight).
 on:
   workflow_dispatch:
     inputs:
@@ -39,20 +39,34 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           OUT_FILE: ../data/fefl-stats.json
-      - name: Publish to the live host and send notifications
-        run: node notify.mjs
+
+      # 1) The site's own copy. Goes to a separate branch (data-publish) that is replaced each time: no site rebuild, no history piling up.
+      #    The website reads it from raw.githubusercontent.com whenever the Cloudflare Worker has nothing newer.
+      - name: Publish the stats file for the website
+        run: |
+          d=$(mktemp -d); cp data/fefl-stats.json "$d/fefl-stats.json"; cd "$d"
+          git init -q -b data-publish
+          git config user.name "fefl-collector"; git config user.email "actions@users.noreply.github.com"
+          git add fefl-stats.json; git commit -q -m "stats $(date -u +'%Y-%m-%d %H:%M:%S')"
+          for i in 1 2 3; do git push -q -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" data-publish && break; sleep 5; done
+
+      # 2) Fast path + notifications. A problem here is shown as a yellow warning but never stops step 1 or 3.
+      - name: Send to the live host and send notifications
+        run: node notify.mjs || echo "::warning::The Cloudflare Worker was not updated. Check the LIVE_URL variable and PUBLISH_KEY secret in GitHub, then open your-worker-address/status"
         env:
           LIVE_URL: ${{ vars.LIVE_URL }}
           PUBLISH_KEY: ${{ secrets.PUBLISH_KEY }}
           ONESIGNAL_APP_ID: ${{ secrets.ONESIGNAL_APP_ID }}
           ONESIGNAL_API_KEY: ${{ secrets.ONESIGNAL_API_KEY }}
           SITE_URL: https://impalien.github.io/FEFL-Imp-Graphing1/
-      - name: Safety copy in the repo (at most every hour)
+
+      # 3) Backup copy inside the repo (this is what rebuilds the site), at most every 6 hours.
+      - name: Backup copy in the repo (at most every 6 hours)
         if: always()
         run: |
           last=$(git log -1 --format=%ct -- data/fefl-stats.json 2>/dev/null || echo 0)
-          if [ $(( $(date +%s) - last )) -gt 3600 ]; then
+          if [ $(( $(date +%s) - last )) -gt 21600 ]; then
             git config user.name "fefl-collector"; git config user.email "actions@users.noreply.github.com"
             git add data/fefl-stats.json
-            git diff --cached --quiet || { git commit -m "data: safety copy $(date -u +'%Y-%m-%d %H:%M')"; git pull --rebase; git push; }
+            git diff --cached --quiet || { git commit -m "data: backup copy $(date -u +'%Y-%m-%d %H:%M')"; git pull --rebase; git push; }
           fi
