@@ -119,6 +119,18 @@ export async function playersAt(t: Date): Promise<Map<number, PlayerAt>> {
      from player_snapshots s join players p on p.id = s.player_id where s.collected_at <= $1 order by s.player_id, s.collected_at desc`, [t]);
   return new Map(r.rows.map((x) => [Number(x.player_id), { id: Number(x.player_id), club: Number(x.club_id), pos: x.position as Pos, s: { appearances: x.appearances, goalsScored: x.goals, assists: x.assists, keyPasses: x.key_passes, shotsOnTarget: x.shots_on_target, cleanSheets: x.clean_sheets, clearances: x.clearances, blocks: x.blocks, tackles: x.tackles, interceptions: x.interceptions, saves: x.saves } as StatLine }]));
 }
+/** True when a successful collection ran in the 8 hours before this moment, so a \"before\" snapshot taken then can be trusted. */
+export async function ranBefore(t: Date): Promise<boolean> {
+  const r = await pool.query(`select 1 from collection_runs where status = 'ok' and started_at <= $1 and started_at > $1::timestamptz - interval '8 hours' limit 1`, [t]);
+  return r.rows.length > 0;
+}
+/** Per-gameweek player lines. A frozen (final) row is never overwritten. */
+export const saveRoundLines = (roundId: number, roundNumber: number, final: boolean, lines: Record<number, number[]>) =>
+  pool.query(`insert into round_lines (round_id, round_number, final, lines) values ($1, $2, $3, $4::jsonb)
+    on conflict (round_id) do update set final = excluded.final, lines = excluded.lines, updated_at = now() where round_lines.final = false`, [roundId, roundNumber, final, JSON.stringify(lines)]);
+export async function finalRoundLines(): Promise<Set<number>> {
+  return new Set((await pool.query(`select round_id from round_lines where final`)).rows.map((x) => Number(x.round_id)));
+}
 export async function processedRounds(): Promise<Set<number>> {
   return new Set((await pool.query(`select round_id from round_processing`)).rows.map((x) => Number(x.round_id)));
 }
@@ -136,7 +148,7 @@ export async function loadExportInput(now: Date): Promise<Omit<ExportInput, 'now
   const q = (s: string) => pool.query(s).then((r) => r.rows);
   /** For the optional extras (history, ownership): a problem here must never stop the main export. */
   const qs = (name: string, s: string) => pool.query(s).then((r) => r.rows).catch((e: Error) => { console.warn(`[collector] optional query "${name}" failed, continuing without it: ${e.message}`); return [] as any[]; });
-  const [pl, cl, fx, ev, de, gw, cd, runs, snaps, proc, hi, ow] = await Promise.all([
+  const [pl, cl, fx, ev, de, gw, cd, runs, snaps, proc, hi, ln, ow] = await Promise.all([
     q(`select distinct on (s.player_id) s.*, p.club_id, p.competition_id, p.display_name, p.position from player_snapshots s join players p on p.id = s.player_id order by s.player_id, s.collected_at desc`),
     q(`select distinct on (s.club_id) s.*, c.competition_id, c.name, c.short_name, c.abbreviation, c.bg, c.tx from club_snapshots s join clubs c on c.id = s.club_id order by s.club_id, s.collected_at desc`),
     q(`select f.id, f.finalized, f.home_id, f.away_id, f.home_score, f.away_score, f.kickoff, f.status, g.round_number from fixtures f left join gameweeks g on g.id = f.gameweek_id`),
@@ -148,6 +160,7 @@ export async function loadExportInput(now: Date): Promise<Omit<ExportInput, 'now
     q(`select count(*)::int n from player_snapshots`),
     q(`select status, count(*)::int n from round_processing group by 1`),
     qs('history', `select distinct s.player_id, e->>'roundId' as rid, e->>'points' as pts from (select distinct player_id, last_three from player_snapshots where last_three is not null and jsonb_typeof(last_three) = 'array') s cross join lateral jsonb_array_elements(s.last_three) e`),
+    qs('round lines', `select round_number, final, lines from round_lines`),
     qs('ownership', `select g.round_number rn, s.player_id, s.percent_selected pct from gameweeks g cross join lateral (select distinct on (player_id) player_id, percent_selected from player_snapshots where collected_at <= g.lockout_at order by player_id, collected_at desc) s where g.lockout_at is not null and g.lockout_at <= now() and g.round_number > (select coalesce(max(round_number), 0) from gameweeks where lockout_at <= now()) - 8`),
   ]);
   const players: PlayerRow[] = pl.map((s) => ({ id: s.player_id, club: s.club_id, comp: s.competition_id, name: s.display_name, pos: s.position, status: s.status, pts: s.total_points, avg: N(s.average_points) ?? 0, rp: s.round_points, l3: s.last_three ?? [], own: N(s.percent_selected) ?? 0, inj: s.injury, sus: s.suspension,
@@ -158,10 +171,17 @@ export async function loadExportInput(now: Date): Promise<Omit<ExportInput, 'now
   const deltas: MatchDelta[] = de.map((d) => ({ fixtureId: Number(d.fixture_id), playerId: d.player_id, club: d.club_id, opp: d.opp_id, pos: d.position, d: { appearances: d.appearances, goalsScored: d.goals, assists: d.assists, keyPasses: d.key_passes, shotsOnTarget: d.shots_on_target, cleanSheets: d.clean_sheets, clearances: d.clearances, blocks: d.blocks, tackles: d.tackles, interceptions: d.interceptions, saves: d.saves } }));
   const rn = new Map(gw.map((g) => [Number(g.id), Number(g.round_number)]));
   const hist = hi.map((h) => ({ player: Number(h.player_id), round: rn.get(Number(h.rid)) ?? 0, points: Number(h.pts) })).filter((h) => h.round > 0 && Number.isFinite(h.points));
-  const done = gw.filter((g) => g.status === 'completed').length, open = gw.find((g) => g.status !== 'completed');
+  // rounds.json can list a round number twice (e.g. a completed round 1 and an empty scheduled round 1): keep the real one.
+  const rank = (s: string) => (s === 'playing' ? 3 : s === 'completed' ? 2 : 1), best = new Map<number, any>();
+  for (const g of gw) {
+    const o = best.get(g.round_number);
+    if (!o || Number(!!g.lockout_at) > Number(!!o.lockout_at) || (Number(!!g.lockout_at) === Number(!!o.lockout_at) && rank(g.status) > rank(o.status))) best.set(g.round_number, g);
+  }
+  const gwu = [...best.values()].sort((a, b) => a.round_number - b.round_number);
+  const done = gwu.filter((g) => g.status === 'completed').length, open = gwu.find((g) => g.status === 'playing') ?? gwu.find((g) => g.status !== 'completed');
   const p = Object.fromEntries(proc.map((x) => [x.status, x.n]));
   const cards: CardEvent[] = cd.map((c) => ({ fixture: Number(c.fixture_id), player: Number(c.player_id), type: String(c.type) }));
-  const gws: GameweekRow[] = gw.map((g) => ({ n: g.round_number, status: g.status, lock: g.lockout_at ? new Date(g.lockout_at).toISOString() : null }));
+  const gws: GameweekRow[] = gwu.map((g) => ({ n: g.round_number, status: g.status, lock: g.lockout_at ? new Date(g.lockout_at).toISOString() : null }));
   const own = ow.map((o) => ({ round: Number(o.rn), player: Number(o.player_id), pct: N(o.pct) ?? 0 })).filter((o) => o.round > 0);
-  return { players, clubs, fixtures, events, deltas, cards, gws, hist, own, snapshots: snaps[0].n, runs: runs[0].n, rounds: { total: gw.length, completed: done, attributed: p.processed ?? 0, skipped: p.skipped ?? 0, current: open ? open.round_number : gw.length ? gw[gw.length - 1].round_number : null } };
+  return { players, clubs, fixtures, events, deltas, cards, gws, hist, own, snapshots: snaps[0].n, runs: runs[0].n, lines: ln.map((x) => ({ round: Number(x.round_number), final: !!x.final, lines: x.lines ?? {} })), rounds: { total: gwu.length, completed: done, attributed: p.processed ?? 0, skipped: p.skipped ?? 0, current: open ? open.round_number : gwu.length ? gwu[gwu.length - 1].round_number : null } };
 }
