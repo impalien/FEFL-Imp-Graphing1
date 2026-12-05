@@ -25,5 +25,6 @@ create table if not exists club_snapshots (id bigserial primary key, run_id bigi
 create index if not exists club_snapshots_lookup on club_snapshots (club_id, collected_at desc);
 create table if not exists match_events (fixture_id bigint not null, player_id bigint not null, type text not null, minute int not null, period text not null, side text, assist_player_id bigint, first_seen timestamptz not null default now(), primary key (fixture_id, player_id, type, minute, period));
 create table if not exists round_processing (round_id int primary key, status text not null, note text, processed_at timestamptz not null default now());
+create table if not exists round_lines (round_id int primary key, round_number int not null, final boolean not null default false, lines jsonb not null, updated_at timestamptz not null default now());
 create table if not exists player_match_deltas (fixture_id bigint not null, player_id int not null, club_id int, opp_id int, position text, appearances int, goals int, assists int, key_passes int, shots_on_target int, clean_sheets int, clearances int, blocks int, tackles int, interceptions int, saves int, computed_at timestamptz not null default now(), primary key (fixture_id, player_id));
 `;
