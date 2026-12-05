@@ -84,3 +84,22 @@ test('schedule: the workflow keeps looping only while games are live or just fin
   assert.equal(collectionDue([r], at(-300), at(5 * 60)).active, true); // just after full time, still settling
   assert.equal(collectionDue([r], at(-300), at(-600)).active, false);  // long before kick-off
 });
+
+import { roundLines } from '../src/analytics/teamMetrics.ts';
+import { buildStatsExport } from '../src/export.ts';
+test('roundLines: what each player did in one gameweek, doubles included, nothing for players who did nothing', () => {
+  const s = (o: Partial<Record<string, number>>) => ({ ...emptyLine(), ...o }) as any;
+  const A = (id: number, st: any) => [id, { id, club: 1, pos: 'MID', s: st }] as const;
+  const before = new Map([A(1, s({ appearances: 5, keyPasses: 3 })), A(2, s({ appearances: 5 })), A(3, s({ appearances: 4, goalsScored: 2 }))]);
+  const after = new Map([A(1, s({ appearances: 7, keyPasses: 8 })), A(2, s({ appearances: 5 })), A(3, s({ appearances: 4, goalsScored: 1 })), A(4, s({ appearances: 1 }))]);
+  const r = roundLines(before as any, after as any);
+  assert.deepEqual(Object.keys(r), ['1']);
+  assert.equal(r[1][0], 2); // two appearances (a double gameweek)
+  assert.equal(r[1][3], 5); // five key passes
+});
+test('export carries gs and flags the live gameweek', () => {
+  const x = buildStatsExport({ players: [], clubs: [], fixtures: [], events: [], deltas: [], rounds: { total: 2, completed: 1, attributed: 0, skipped: 0, current: 2 }, snapshots: 0, runs: 0, now: new Date(),
+    lines: [{ round: 1, final: true, lines: { '9': [1, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0] } }, { round: 2, final: false, lines: { '9': [1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0] } }] } as any);
+  assert.equal(x.meta.gsLive, 2);
+  assert.equal(x.gs[1]['9'][3], 2);
+});
