@@ -24,6 +24,8 @@ export interface ExportInput {
   hist?: { player: number; round: number; points: number }[];
   /** Ownership (percent selected) as it stood at each gameweek's lockout, so a past gameweek shows its own ownership. */
   own?: { round: number; player: number; pct: number }[];
+  /** What each player did in each gameweek (STAT_KEYS order). final=false means that gameweek is still being played. */
+  lines?: { round: number; final: boolean; lines: Record<string, number[]> }[];
 }
 export interface GameweekRow { n: number; status: string; lock: string | null }
 
@@ -54,6 +56,13 @@ export function buildStatsExport(i: ExportInput) {
     a[h.round - 1] = h.points;
     hh.set(h.player, a);
   }
+  const gs: Record<number, Record<string, number[]>> = {};
+  let gsLive: number | null = null;
+  for (const l of i.lines ?? []) {
+    if (!l.lines || !Object.keys(l.lines).length) continue;
+    Object.assign((gs[l.round] ??= {}), l.lines);
+    if (!l.final) gsLive = l.round;
+  }
   const ow: Record<number, Record<number, number>> = {};
   for (const o of i.own ?? []) (ow[o.player] ??= {})[o.round] = o.pct;
   const players = i.players
@@ -78,8 +87,8 @@ export function buildStatsExport(i: ExportInput) {
   const cc: Record<number, unknown> = {};
   for (const [id, c] of concede) cc[id] = { n: c.n, ...Object.fromEntries(POSITIONS.map((p) => [p, shortLine(c.pos[p])])) };
   return {
-    meta: { schema: 3, generatedAt: i.now.toISOString(), source: 'fantasy.efl.com', gameweek: i.rounds.current, rounds: i.rounds, snapshots: i.snapshots, runs: i.runs, players: players.length },
-    clubs, players, fx: groupFixtures(i.fixtures, i.gws ?? []), ow, gh: Object.fromEntries(players.filter((p) => hh.has(p.id)).map((p) => [p.id, hh.get(p.id)])),
+    meta: { schema: 3, generatedAt: i.now.toISOString(), source: 'fantasy.efl.com', gameweek: i.rounds.current, rounds: i.rounds, snapshots: i.snapshots, runs: i.runs, players: players.length, gsLive },
+    clubs, players, fx: groupFixtures(i.fixtures, i.gws ?? []), ow, gs, gh: Object.fromEntries(players.filter((p) => hh.has(p.id)).map((p) => [p.id, hh.get(p.id)])),
     cd: (i.cards ?? []).map((c) => [c.fixture, c.player, /red|second|2nd|yellowred/i.test(c.type) ? 'R' : 'Y']),
     concede: cc, lg: { n: lg.n, ...Object.fromEntries(POSITIONS.map((p) => [p, shortLine(lg.pos[p])])) },
   };
