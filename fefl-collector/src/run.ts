@@ -6,7 +6,10 @@ import { collectPlayers, URL_PLAYERS } from './collector/players.ts';
 import { collectSquads, URL_SQUADS } from './collector/squads.ts';
 import { collectRounds, URL_ROUNDS } from './collector/rounds.ts';
 import { collectionDue } from './schedule.ts';
-import { attributeRound } from './analytics/teamMetrics.ts';
+import { attributeRound, roundLines } from './analytics/teamMetrics.ts';
+import { STAT_KEYS } from './types.ts';
+import type { StatLine } from './types.ts';
+import type { PlayerAt } from './analytics/teamMetrics.ts';
 import { buildStatsExport } from './export.ts';
 import * as db from './store.ts';
 
@@ -57,6 +60,21 @@ try {
     await db.markRound(r.id, 'processed', `${deltas.length} player lines`);
     attributed++;
   }
+
+  // Per-gameweek player lines (key passes, tackles... for ONE gameweek, double gameweeks included): live while it is being played, frozen when it completes.
+  try {
+  const frozen = await db.finalRoundLines();
+  const nowAt = new Map<number, PlayerAt>(players.data.map((p) => [p.id, { id: p.id, club: p.squadId, pos: p.position, s: Object.fromEntries(STAT_KEYS.map((k) => [k, p[k]])) as StatLine }]));
+  for (const r of rounds.data) {
+    const live = r.status === 'playing', over = r.status === 'completed' && !frozen.has(r.id);
+    if (!live && !over) continue;
+    const lock = new Date(r.lockoutDate);
+    const before = (await db.ranBefore(lock)) ? await db.playersAt(lock) : new Map<number, PlayerAt>();
+    if (!before.size) { if (over) await db.saveRoundLines(r.id, r.roundNumber, true, {}); continue; } // never watched before kick-off: cannot be worked out, do not guess
+    const after = live ? nowAt : await db.playersAt(new Date(r.completedAt ?? now));
+    await db.saveRoundLines(r.id, r.roundNumber, over, roundLines(before, after));
+  }
+  } catch (e) { console.warn('[collector] gameweek stat lines skipped this run:', (e as Error).message); } // optional extra: never stops the main export
 
   const input = await db.loadExportInput(now);
   const json = JSON.stringify(buildStatsExport({ ...input, now }));
