@@ -47,10 +47,11 @@ jobs:
           ONESIGNAL_APP_ID: ${{ secrets.ONESIGNAL_APP_ID }}
           ONESIGNAL_API_KEY: ${{ secrets.ONESIGNAL_API_KEY }}
           SITE_URL: https://impalien.github.io/FEFL-Imp-Graphing1/
-      - name: Safety copy in the repo (at most every 6 hours)
+      - name: Safety copy in the repo (at most every hour)
+        if: always()
         run: |
           last=$(git log -1 --format=%ct -- data/fefl-stats.json 2>/dev/null || echo 0)
-          if [ $(( $(date +%s) - last )) -gt 21600 ]; then
+          if [ $(( $(date +%s) - last )) -gt 3600 ]; then
             git config user.name "fefl-collector"; git config user.email "actions@users.noreply.github.com"
             git add data/fefl-stats.json
             git diff --cached --quiet || { git commit -m "data: safety copy $(date -u +'%Y-%m-%d %H:%M')"; git pull --rebase; git push; }
