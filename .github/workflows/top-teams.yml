@@ -1,0 +1,27 @@
+name: Top teams
+on:
+  workflow_dispatch:
+    inputs:
+      gw: {description: "Gameweek number", required: true}
+      mode: {description: "probe, fetch or store", default: "probe"}
+permissions:
+  contents: write
+jobs:
+  top:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python scripts/top_teams.py ${{ github.event.inputs.mode }} --gw ${{ github.event.inputs.gw }}
+        env:
+          FEFL_LB_URL: ${{ vars.FEFL_LB_URL }}
+          FEFL_TEAM_URL: ${{ vars.FEFL_TEAM_URL }}
+          FEFL_HEADERS: ${{ secrets.FEFL_HEADERS }}
+      - name: Save results
+        run: |
+          git config user.name "top-teams-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add data/top-teams data/top-ownership.json || true
+          if git diff --cached --quiet; then echo "No changes"; else git commit -m "Top team ownership" && git pull --rebase && git push; fi
