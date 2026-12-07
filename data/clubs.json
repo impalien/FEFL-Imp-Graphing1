@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-30T16:44:58+00:00",
+ "updated": "2026-12-07T16:48:43+00:00",
  "season": "2627",
  "source": "football-data.co.uk",
  "clubs": [
@@ -174,294 +174,294 @@
   {
    "club": "AFC Wimbledon",
    "league": "League One",
-   "p": 16,
+   "p": 17,
    "cs": 7,
    "g2": 2
   },
   {
    "club": "Barnsley",
    "league": "League One",
-   "p": 16,
+   "p": 17,
    "cs": 1,
-   "g2": 2
+   "g2": 3
   },
   {
    "club": "Blackpool",
    "league": "League One",
-   "p": 16,
+   "p": 17,
    "cs": 3,
    "g2": 5
   },
   {
    "club": "Bradford",
    "league": "League One",
-   "p": 16,
+   "p": 17,
    "cs": 10,
    "g2": 5
   },
   {
    "club": "Bromley",
    "league": "League One",
-   "p": 16,
+   "p": 17,
    "cs": 2,
-   "g2": 4
+   "g2": 5
   },
   {
    "club": "Burton",
    "league": "League One",
-   "p": 17,
+   "p": 18,
    "cs": 3,
    "g2": 8
   },
   {
    "club": "Cambridge",
    "league": "League One",
-   "p": 16,
-   "cs": 1,
-   "g2": 8
+   "p": 17,
+   "cs": 2,
+   "g2": 9
   },
   {
    "club": "Doncaster",
    "league": "League One",
-   "p": 15,
+   "p": 16,
    "cs": 4,
-   "g2": 6
+   "g2": 7
   },
   {
    "club": "Huddersfield",
    "league": "League One",
-   "p": 16,
-   "cs": 4,
+   "p": 17,
+   "cs": 5,
    "g2": 10
   },
   {
    "club": "Leicester",
    "league": "League One",
-   "p": 16,
+   "p": 17,
    "cs": 6,
    "g2": 6
   },
   {
    "club": "Leyton Orient",
    "league": "League One",
-   "p": 15,
+   "p": 16,
    "cs": 6,
-   "g2": 7
+   "g2": 8
   },
   {
    "club": "Luton",
    "league": "League One",
-   "p": 16,
-   "cs": 2,
-   "g2": 11
+   "p": 17,
+   "cs": 3,
+   "g2": 12
   },
   {
    "club": "Mansfield",
    "league": "League One",
-   "p": 15,
+   "p": 16,
    "cs": 3,
    "g2": 6
   },
   {
    "club": "Milton Keynes Dons",
    "league": "League One",
-   "p": 16,
+   "p": 17,
    "cs": 4,
    "g2": 6
   },
   {
    "club": "Notts County",
    "league": "League One",
-   "p": 14,
+   "p": 15,
    "cs": 3,
    "g2": 4
   },
   {
    "club": "Oxford",
    "league": "League One",
-   "p": 15,
+   "p": 16,
    "cs": 5,
-   "g2": 9
+   "g2": 10
   },
   {
    "club": "Peterboro",
    "league": "League One",
-   "p": 15,
+   "p": 16,
    "cs": 2,
    "g2": 4
   },
   {
    "club": "Plymouth",
    "league": "League One",
-   "p": 17,
+   "p": 18,
    "cs": 4,
-   "g2": 7
+   "g2": 8
   },
   {
    "club": "Reading",
    "league": "League One",
-   "p": 17,
+   "p": 18,
    "cs": 5,
    "g2": 8
   },
   {
    "club": "Sheffield Weds",
    "league": "League One",
-   "p": 17,
+   "p": 18,
    "cs": 5,
    "g2": 8
   },
   {
    "club": "Stevenage",
    "league": "League One",
-   "p": 15,
+   "p": 16,
    "cs": 6,
    "g2": 5
   },
   {
    "club": "Stockport",
    "league": "League One",
-   "p": 17,
-   "cs": 6,
-   "g2": 9
+   "p": 18,
+   "cs": 7,
+   "g2": 10
   },
   {
    "club": "Wigan",
    "league": "League One",
-   "p": 17,
+   "p": 18,
    "cs": 3,
    "g2": 5
   },
   {
    "club": "Wycombe",
    "league": "League One",
-   "p": 16,
+   "p": 17,
    "cs": 3,
-   "g2": 8
+   "g2": 9
   },
   {
    "club": "Accrington",
    "league": "League Two",
-   "p": 17,
+   "p": 18,
    "cs": 4,
    "g2": 8
   },
   {
    "club": "Barnet",
    "league": "League Two",
-   "p": 16,
-   "cs": 1,
-   "g2": 10
+   "p": 17,
+   "cs": 2,
+   "g2": 11
   },
   {
    "club": "Bristol Rvs",
    "league": "League Two",
-   "p": 17,
-   "cs": 6,
+   "p": 18,
+   "cs": 7,
    "g2": 5
   },
   {
    "club": "Cheltenham",
    "league": "League Two",
-   "p": 17,
+   "p": 18,
    "cs": 1,
    "g2": 8
   },
   {
    "club": "Chesterfield",
    "league": "League Two",
-   "p": 17,
-   "cs": 4,
+   "p": 18,
+   "cs": 5,
    "g2": 9
   },
   {
    "club": "Colchester",
    "league": "League Two",
-   "p": 16,
+   "p": 17,
    "cs": 3,
    "g2": 5
   },
   {
    "club": "Crawley Town",
    "league": "League Two",
-   "p": 15,
+   "p": 16,
    "cs": 3,
    "g2": 5
   },
   {
    "club": "Crewe",
    "league": "League Two",
-   "p": 17,
-   "cs": 4,
-   "g2": 6
+   "p": 18,
+   "cs": 5,
+   "g2": 7
   },
   {
    "club": "Exeter",
    "league": "League Two",
-   "p": 17,
+   "p": 18,
    "cs": 9,
    "g2": 3
   },
   {
    "club": "Fleetwood Town",
    "league": "League Two",
-   "p": 17,
-   "cs": 5,
+   "p": 18,
+   "cs": 6,
    "g2": 5
   },
   {
    "club": "Gillingham",
    "league": "League Two",
-   "p": 17,
-   "cs": 4,
+   "p": 18,
+   "cs": 5,
    "g2": 7
   },
   {
    "club": "Grimsby",
    "league": "League Two",
-   "p": 17,
+   "p": 18,
    "cs": 5,
-   "g2": 10
+   "g2": 11
   },
   {
    "club": "Newport County",
    "league": "League Two",
-   "p": 17,
+   "p": 18,
    "cs": 5,
-   "g2": 9
+   "g2": 10
   },
   {
    "club": "Northampton",
    "league": "League Two",
-   "p": 17,
+   "p": 18,
    "cs": 4,
    "g2": 3
   },
   {
    "club": "Oldham",
    "league": "League Two",
-   "p": 17,
-   "cs": 4,
+   "p": 18,
+   "cs": 5,
    "g2": 3
   },
   {
    "club": "Port Vale",
    "league": "League Two",
-   "p": 16,
-   "cs": 4,
-   "g2": 3
+   "p": 17,
+   "cs": 5,
+   "g2": 4
   },
   {
    "club": "Rochdale",
    "league": "League Two",
-   "p": 17,
+   "p": 18,
    "cs": 4,
-   "g2": 8
+   "g2": 9
   },
   {
    "club": "Rotherham",
    "league": "League Two",
-   "p": 16,
+   "p": 17,
    "cs": 3,
    "g2": 6
   },
@@ -475,14 +475,14 @@
   {
    "club": "Shrewsbury",
    "league": "League Two",
-   "p": 17,
+   "p": 18,
    "cs": 3,
    "g2": 6
   },
   {
    "club": "Swindon",
    "league": "League Two",
-   "p": 17,
+   "p": 18,
    "cs": 2,
    "g2": 5
   },
@@ -496,16 +496,16 @@
   {
    "club": "Walsall",
    "league": "League Two",
-   "p": 15,
+   "p": 16,
    "cs": 8,
-   "g2": 8
+   "g2": 9
   },
   {
    "club": "York",
    "league": "League Two",
-   "p": 17,
+   "p": 18,
    "cs": 5,
-   "g2": 7
+   "g2": 8
   }
  ]
 }
