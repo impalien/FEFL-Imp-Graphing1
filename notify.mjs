@@ -20,7 +20,7 @@ await put('sched', JSON.stringify([...ks].sort((a, b) => a - b)));
 const num = v => +v || 0, pick = (p, ...k) => { for (const x of k) if (p[x] != null) return num(p[x]); return 0 };
 const C = Object.fromEntries((D.clubs || []).map(c => [c.id, c.name]));
 const P = {}, cur = {}, G = {};
-for (const p of D.players || []) { P[p.id] = p; cur[p.id] = [num(p.g), num(p.a), num(p.cs), pick(p, 'yc', 'yellow', 'yellowCards'), pick(p, 'rc', 'red', 'redCards'), pick(p, 'ps', 'pensSaved')]; }
+for (const p of D.players || []) { P[p.id] = p; cur[p.id] = [num(p.g), num(p.a), num(p.cs), pick(p, 'yc', 'yellow', 'yellowCards'), pick(p, 'rc', 'red', 'redCards'), pick(p, 'ps', 'pensSaved'), num(p.t), num(p.kp)]; }
 for (const r of D.fx || []) for (const g of r.g || []) if (g[5] != null && g[6] != null) G[g[0]] = [+g[5], +g[6], g[1], g[2]];
 const body = JSON.stringify({ p: cur, g: G });
 const sr = await fetch(`${LIVE}/snap`, { headers: { 'x-key': KEY } });
@@ -43,9 +43,17 @@ for (const id of ids) {
   if (up(id, 5)) ev.push([`🧤 ${sn(P[id])} saved a penalty`, 'pen', id]);
 }
 const conceded = new Set();
-for (const m in G) { const a = prev.g[m]; if (!a) continue; if (G[m][1] > a[1]) conceded.add(G[m][2]); if (G[m][0] > a[0]) conceded.add(G[m][3]); }
+for (const m in G) { const a = prev.g[m] || [0, 0]; if (G[m][1] > a[1]) conceded.add(G[m][2]); if (G[m][0] > a[0]) conceded.add(G[m][3]); }
 for (const id of ids) if (conceded.has(P[id].c) && /^(GK|DEF)/i.test(P[id].p || '') && P[id].r != null) ev.push([`🥅 ${C[P[id].c] || 'Their club'} conceded: ${sn(P[id])} loses clean sheet points`, 'gc', id]);
-const bells = Object.keys(G).filter(m => prev.g[m] && G[m][0] + G[m][1] > prev.g[m][0] + prev.g[m][1]);
+// every time a player gains or loses points that no other message already explains
+const have = new Set(ev.map(e => String(e[2])));
+for (const id of ids) {
+  const a = prev.p[id], b = cur[id]; if (a.length < 8 || have.has(String(id))) continue;
+  const d = Math.round((b[6] - a[6]) * 10) / 10; if (!d) continue;
+  const n = Math.abs(d), w = n === 1 ? 'point' : 'points';
+  ev.push([d > 0 ? `📈 ${sn(P[id])} gained ${n} ${w}` + (b[7] > a[7] ? ' from a key pass' : '') : `📉 ${sn(P[id])} lost ${n} ${w}`, 'pt', id]);
+}
+const bells = Object.keys(G).filter(m => { const a = prev.g[m] || [0, 0]; return G[m][0] + G[m][1] !== a[0] + a[1]; });
 
 if (ev.length + bells.length > 60) { console.log('Too many changes at once (new season or data reset?): rebasing without sending'); await put('snap', body); process.exit(0); }
 if (!E.ONESIGNAL_APP_ID || !E.ONESIGNAL_API_KEY) { console.log(`${ev.length} events, OneSignal keys not set: not sent`); await put('snap', body); process.exit(0); }
@@ -60,6 +68,17 @@ const send = (msg, type, own, extra = []) => {
   return Promise.all([post({ filters: f, ...h }), post({ filters: [tag('b_' + own, 'exists'), { operator: 'AND' }, tag('p_' + own, 'not_exists')], ...h })]); // 2nd = bell on a player not in your team
 };
 for (const e of ev) await send(...e);
-for (const m of bells) await post({ filters: [tag('m_' + m, 'exists')], headings: { en: '⚽ Goal' }, contents: { en: `${C[G[m][2]] || 'Home'} ${G[m][0]} - ${G[m][1]} ${C[G[m][3]] || 'Away'}` } });
+const line = m => `${C[G[m][2]] || 'Home'} ${G[m][0]}-${G[m][1]} ${C[G[m][3]] || 'Away'}`;
+for (const m of bells) {
+  const a = prev.g[m] || [0, 0], H = C[G[m][2]] || 'Home', A = C[G[m][3]] || 'Away';
+  const msg = G[m][0] + G[m][1] < a[0] + a[1] ? `🚫 Goal chalked off. ${line(m)}` : `⚽ ${G[m][0] > a[0] ? H : A} score! ${line(m)}`;
+  await post({ filters: [tag('m_' + m, 'exists')], headings: { en: 'FEFL Graphing' }, contents: { en: msg } });
+}
+// red cards and penalty saves go to everyone ringing the match bell
+for (const [txt, type, id] of ev) {
+  if (type !== 'rc' && type !== 'pen') continue;
+  const m = Object.keys(G).find(k => G[k][2] === P[id].c || G[k][3] === P[id].c); if (!m) continue;
+  await post({ filters: [tag('m_' + m, 'exists')], headings: { en: 'FEFL Graphing' }, contents: { en: `${txt}. ${line(m)}` } });
+}
 await put('snap', body);
 console.log(`sent ${ev.length} player events and ${bells.length} match-bell goals`);
