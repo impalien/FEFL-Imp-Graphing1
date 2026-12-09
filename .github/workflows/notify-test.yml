@@ -1,0 +1,21 @@
+name: Send a test notification
+# Run this by hand (Actions tab > Send a test notification > Run workflow).
+# It sends a REAL push from the server to every device that has switched notifications on, so it proves OneSignal, your keys and your phone
+# end to end. (The "Send a test notification" button inside the site only shows a notification on the device itself.)
+on:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node notify.mjs --test
+        env:
+          ONESIGNAL_APP_ID: ${{ secrets.ONESIGNAL_APP_ID }}
+          ONESIGNAL_API_KEY: ${{ secrets.ONESIGNAL_API_KEY }}
+          SITE_URL: https://impalien.github.io/FEFL-Imp-Graphing1/
