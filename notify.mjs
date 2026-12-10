@@ -1,10 +1,13 @@
 // Runs inside the collector workflow, right after a collection.
-//  1) sends push notifications for what changed since the last run (this is the important part and never waits on the Worker)
+//  1) sends push notifications for what changed since the last run (this is the important part and never waits on the Worker).
+//     WHO gets each message comes from the alert list the site saves in Firestore (collection pushSubs, one document per device).
+//     OneSignal tags are NOT used any more: the free plan allows only 6 per device, so tags for a whole team could never be stored.
 //  2) uploads the fresh data to the Cloudflare Worker (optional extra: the site also reads the GitHub copy if the Worker is slow or full)
 //  3) writes snap-out/snap.json, which the workflow publishes next to the stats so the "what changed" baseline survives a Worker outage
-// Run `node notify.mjs --test` (see notify-test.yml) to send a real test push to everyone who has switched notifications on.
+// Run `node notify.mjs --test` (see notify-test.yml) to send a real test push and print who is registered. `--dry` prints what would be sent without sending.
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 
 const E = process.env, ARGV = process.argv.slice(2);
 const LIVE = (E.LIVE_URL || '').replace(/\/$/, ''), KEY = E.PUBLISH_KEY;
@@ -14,6 +17,9 @@ const OS_URL = E.ONESIGNAL_URL || 'https://api.onesignal.com/notifications?c=pus
 const RAW_SNAP = E.SNAP_URL || `https://raw.githubusercontent.com/${REPO}/data-publish/snap.json`;
 const SNAP_OUT = E.SNAP_OUT || 'snap-out/snap.json';
 const STATS = E.STATS_FILE || 'data/fefl-stats.json';
+const FS_PROJECT = E.FIREBASE_PROJECT || 'fefl-graphing', FS_KEY = E.FIREBASE_API_KEY || 'AIzaSyBStMUHEwIQtxpYsLUTFrxzn6zRB0joe5U';   // the web key already public in index.html
+const FS_URL = (E.FIRESTORE_URL || `https://firestore.googleapis.com/v1/projects/${FS_PROJECT}/databases/(default)/documents`).replace(/\/$/, '');
+const DRY = ARGV.includes('--dry');
 const T0 = Date.now(), BUDGET = +E.NOTIFY_BUDGET_MS || 100000;   // never hold the workflow up for more than ~100 s
 const MAX_JOBS = 240, STALE_MS = 90 * 6e4;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -39,27 +45,63 @@ const st = { sent: 0, none: 0, fail: 0, skipped: 0, errs: [] };
 async function post(b) {
   if (Date.now() - T0 > BUDGET) { st.skipped++; return; }
   const body = JSON.stringify({ app_id: E.ONESIGNAL_APP_ID, target_channel: 'push', url: SITE, ...b });
+  if (DRY) { st.sent++; return { id: 'dry-run' }; }
   for (let a = 0; a < 2; a++) {
     try {
       const r = await http(OS_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: AUTH + E.ONESIGNAL_API_KEY }, body }, 3);
       const t = await r.text(); let j = {}; try { j = JSON.parse(t); } catch {}
       if ((r.status === 401 || r.status === 403) && a === 0 && AUTH === 'Key ') { AUTH = 'Basic '; continue; }   // older style REST key
-      if (!r.ok) { if (/subscri|recipient|no.{0,10}target/i.test(t)) { st.none++; return j; } st.fail++; if (st.errs.length < 5) st.errs.push(`HTTP ${r.status} ${t.slice(0, 220)}`); return j; }
-      if (j.id) st.sent++; else st.none++;      // no id = nobody matched (nobody owns that player / nobody rang that bell)
+      if (!r.ok) { if (/subscri|recipient|no.{0,10}target/i.test(t)) { st.none++; if (st.errs.length < 5) st.errs.push(`not delivered (${t.slice(0, 160)})`); return j; } st.fail++; if (st.errs.length < 5) st.errs.push(`HTTP ${r.status} ${t.slice(0, 220)}`); return j; }
+      if (j.id) st.sent++; else { st.none++; if (j.errors && st.errs.length < 5) st.errs.push('not delivered: ' + JSON.stringify(j.errors).slice(0, 200)); }
       return j;
     } catch (e) { st.fail++; if (st.errs.length < 5) st.errs.push(e.message); return; }
   }
 }
 async function pool(items, n, fn) { let i = 0; await Promise.all(Array.from({ length: n }, async () => { while (i < items.length) await fn(items[i++]); })); }
+const HEAD = { en: 'FEFL Graphing' };
+async function sendTo(ids, msg) {   // one request can name up to 2000 devices; ttl stops a message turning up hours late on a phone that was off
+  for (let i = 0; i < ids.length; i += 2000) await post({ include_subscription_ids: ids.slice(i, i + 2000), headings: HEAD, contents: { en: msg }, ttl: 1800, priority: 10, idempotency_key: crypto.randomUUID() });
+}
+
+// ---------- who gets what: the alert list each device saved in Firestore ----------
+const arr = f => ((f && f.arrayValue && f.arrayValue.values) || []).map(v => v.stringValue != null ? v.stringValue : String(v.integerValue != null ? v.integerValue : '')).filter(Boolean);
+async function registry() {
+  const subs = []; let token = '', pages = 0;
+  try {
+    do {
+      const u = `${FS_URL}/pushSubs?pageSize=300&key=${FS_KEY}` + (token ? `&pageToken=${encodeURIComponent(token)}` : '');
+      const r = await http(u, { headers: { Referer: SITE } }, 3);
+      const t = await r.text();
+      if (!r.ok) return { subs, error: `HTTP ${r.status} ${t.replace(/\s+/g, ' ').slice(0, 240)}` };
+      const j = JSON.parse(t);
+      for (const d of j.documents || []) {
+        const f = d.fields || {};
+        subs.push({ id: String(d.name || '').split('/').pop(), p: new Set(arr(f.p)), bp: new Set(arr(f.bp)), bm: new Set(arr(f.bm)), t: new Set(arr(f.t)), u: +((f.u && (f.u.integerValue || f.u.doubleValue)) || 0) });
+      }
+      token = j.nextPageToken || '';
+    } while (token && ++pages < 20);
+  } catch (e) { return { subs, error: e.message }; }
+  return { subs: subs.filter(s => s.id), error: '' };
+}
+const regLine = r => `alert list: ${r.error ? 'COULD NOT READ IT (' + r.error + ')' : `${r.subs.length} device(s) registered, ${r.subs.filter(s => s.t.size && s.p.size).length} with alerts on and a team, ${r.subs.filter(s => s.bp.size || s.bm.size).length} with bells`}`;
 
 if (ARGV.includes('--test')) {
   if (!E.ONESIGNAL_APP_ID || !E.ONESIGNAL_API_KEY) { say('ONESIGNAL_APP_ID / ONESIGNAL_API_KEY secrets are missing in GitHub: nothing can be sent.'); finish(); process.exit(1); }
-  const h = { headings: { en: 'FEFL Graphing' }, contents: { en: 'Server test: if you can read this, live alerts can reach this device.' } };
-  let j = await post({ included_segments: ['Total Subscriptions'], ...h });
-  if (!j || !j.id) j = await post({ included_segments: ['Subscribed Users'], ...h });
-  say(`test push: accepted by OneSignal ${st.sent}, nobody to send to ${st.none}, failed ${st.fail}`);
+  const reg = await registry(); say(regLine(reg));
+  if (reg.error) say(/403|PERMISSION/i.test(reg.error) ? '  -> Firestore is refusing to show the alert list. Add the pushSubs rules (see the setup steps) and publish them.' : '  -> check the error above.');
+  else if (!reg.subs.some(s => s.t.size || s.bp.size || s.bm.size)) say('  -> nobody has live alerts switched on yet. On your phone: open the site, switch notifications on, then tap "Send a test notification" in the settings cog. Real alerts can only reach registered devices.');
+  const msg = 'Server test: if you can read this, live alerts can reach this device.';
+  const live = reg.subs.filter(s => s.t.size || s.bp.size || s.bm.size);   // devices that switched notifications off save an empty list
+  if (live.length) await sendTo(live.map(s => s.id), msg);
+  let accepted = st.sent;
+  say(`test push to registered devices: accepted by OneSignal ${st.sent}, not delivered ${st.none}, failed ${st.fail}`);
+  if (!live.length || !st.sent) {   // still prove OneSignal itself works, by sending to everyone it knows about
+    let j = await post({ included_segments: ['Total Subscriptions'], headings: HEAD, contents: { en: 'Server test (everyone): OneSignal works, but this device is not on the live alert list yet.' } });
+    if (!j || !j.id) j = await post({ included_segments: ['Subscribed Users'], headings: HEAD, contents: { en: 'Server test (everyone): OneSignal works, but this device is not on the live alert list yet.' } });
+    say(`test push to everyone: accepted by OneSignal ${st.sent - accepted}`);
+  }
   st.errs.forEach(e => say('  error: ' + e));
-  finish(); process.exit(st.sent ? 0 : 1);
+  finish(); process.exit(st.sent && live.length && !reg.error ? 0 : 1);
 }
 
 // ---------- data ----------
@@ -149,31 +191,50 @@ ev.slice(0, 6).forEach(e => say('  ' + e[0]));
 
 // ---------- send ----------
 if (!rebase && (ev.length || bells.length)) {
-  if (!E.ONESIGNAL_APP_ID || !E.ONESIGNAL_API_KEY) { say('!! ONESIGNAL_APP_ID / ONESIGNAL_API_KEY are not set in GitHub secrets: NOTHING WAS SENT'); console.log('::warning::OneSignal secrets missing, no notifications sent'); }
+  if (!DRY && (!E.ONESIGNAL_APP_ID || !E.ONESIGNAL_API_KEY)) { say('!! ONESIGNAL_APP_ID / ONESIGNAL_API_KEY are not set in GitHub secrets: NOTHING WAS SENT'); console.log('::warning::OneSignal secrets missing, no notifications sent'); }
   else {
-    const tag = (key, relation, value) => ({ field: 'tag', key, relation, ...(value ? { value } : {}) });
-    const H = { headings: { en: 'FEFL Graphing' } };
-    const jobs = [];
-    for (const [msg, type, own, extra = []] of ev) {
-      const f = [tag('p_' + own, 'exists'), { operator: 'AND' }, tag('n_' + type, '=', '1')];
-      for (const x of extra) f.push({ operator: 'AND' }, tag('p_' + x, 'not_exists'));
-      jobs.push({ filters: f, ...H, contents: { en: msg } });
-      jobs.push({ filters: [tag('b_' + own, 'exists'), { operator: 'AND' }, tag('p_' + own, 'not_exists')], ...H, contents: { en: msg } });   // bell on a player who is not in your team
-    }
+    const reg = await registry(); say(regLine(reg));
+    if (reg.error) console.log('::warning::Could not read the alert list from Firestore, so nothing could be sent. See the Notifications summary.');
+    const subs = reg.subs, has = (set, k) => set.has(String(k));
     const line = m => `${C[G[m][2]] || 'Home'} ${G[m][0]}-${G[m][1]} ${C[G[m][3]] || 'Away'}`;
+    const curMatch = club => Object.keys(G).filter(k => (G[k][2] === club || G[k][3] === club) && K[k] && K[k] <= now).sort((x, y) => K[y] - K[x])[0];   // the club's most recent kickoff
+    const jobs = [], told = new Map(), tellN = (sid, m) => told.get(sid + '|' + m) || 0;
+    const add = (msg, ids) => { ids = [...new Set(ids)]; if (ids.length) jobs.push([msg, ids]); };
+
+    // 1) match bells for score changes come first
     for (const m of bells) {
-      const a = prev.g[m] || [0, 0], Hm = C[G[m][2]] || 'Home', A = C[G[m][3]] || 'Away';
-      const msg = G[m][0] + G[m][1] < a[0] + a[1] ? `🚫 Goal chalked off. ${line(m)}` : `⚽ ${G[m][0] > a[0] ? Hm : A} score! ${line(m)}`;
-      jobs.unshift({ filters: [tag('m_' + m, 'exists')], ...H, contents: { en: msg } });
+      const a = prev.g[m] || [0, 0], Hm = C[G[m][2]] || 'Home', A = C[G[m][3]] || 'Away', d = G[m][0] + G[m][1] - (a[0] + a[1]);
+      const msg = d < 0 ? `🚫 Goal chalked off. ${line(m)}` : `⚽ ${G[m][0] > a[0] ? Hm : A} score! ${line(m)}`;
+      jobs.push({ m, d, msg });
     }
-    for (const [txt, type, id] of ev) {   // red cards and penalty saves also go to everyone ringing the match bell
-      if (type !== 'rc' && type !== 'pen') continue;
-      const m = Object.keys(G).filter(k => (G[k][2] === P[id].c || G[k][3] === P[id].c) && K[k] && K[k] <= now).sort((x, y) => K[y] - K[x])[0]; if (!m) continue;   // the club's most recent kickoff
-      jobs.unshift({ filters: [tag('m_' + m, 'exists')], ...H, contents: { en: `${txt}. ${line(m)}` } });
+    // 2) player events: owners (alert type switched on) and bell-ringers who do not already get it as owners
+    const pj = [];
+    for (const [msg, type, own, extra = []] of ev) {
+      const to = new Set();
+      for (const s of subs) {
+        const owner = has(s.p, own) && s.t.has(type) && !extra.some(x => has(s.p, x));
+        const bell = has(s.bp, own) && !(has(s.p, own) && s.t.has(type));
+        if (owner || bell) to.add(s.id);
+      }
+      const m = (type === 'gl' || type === 'rc' || type === 'pen') && P[own] ? curMatch(P[own].c) : null;
+      if (m && type === 'gl') for (const sid of to) told.set(sid + '|' + m, tellN(sid, m) + 1);   // they already heard about this goal
+      pj.push({ msg, type, own, m, to });
+    }
+    // score-change bells: skip a device that was already told about those goals through a player message
+    for (const j of jobs.splice(0)) {
+      const ids = subs.filter(s => has(s.bm, j.m) && (j.d < 0 || tellN(s.id, j.m) < j.d)).map(s => s.id);
+      add(j.msg, ids);
+    }
+    for (const j of pj) {
+      add(j.msg, [...j.to]);
+      if (j.m && (j.type === 'rc' || j.type === 'pen')) add(`${j.msg}. ${line(j.m)}`, subs.filter(s => has(s.bm, j.m) && !j.to.has(s.id)).map(s => s.id));   // red cards and penalty saves also go to the match bell
     }
     const todo = jobs.slice(0, MAX_JOBS);
-    await pool(todo, 4, post);
-    say(`OneSignal: ${todo.length} requests -> delivered to somebody ${st.sent}, nobody had that player/bell ${st.none}, failed ${st.fail}, skipped (time budget) ${st.skipped}`);
+    todo.slice(0, 8).forEach(([msg, ids]) => say(`  -> ${ids.length} device(s): ${msg}`));
+    await pool(todo, 4, ([msg, ids]) => sendTo(ids, msg));
+    const total = todo.reduce((n, j) => n + j[1].length, 0);
+    say(`${DRY ? 'DRY RUN, nothing sent. ' : ''}OneSignal: ${todo.length} message(s) for ${total} device delivery(ies) -> accepted ${st.sent}, not delivered ${st.none}, failed ${st.fail}, skipped (time budget) ${st.skipped}`);
+    if (!todo.length && !reg.error) say(subs.length ? 'events were detected but nobody has those players or bells on their alert list: nothing to send' : 'nobody is on the alert list yet (open the site, switch notifications on, tap Send a test notification)');
     st.errs.forEach(e => say('  error: ' + e));
     if (st.fail) console.log('::warning::Some notifications failed to send. Open this run and read the Notifications summary.');
   }
