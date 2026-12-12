@@ -1,0 +1,142 @@
+/**
+ * FEFL player scraper: a tiny Cloudflare Worker for the admin "Scrape a player" button.
+ *
+ *   GET /search?q=lankshear      -> up to 15 players from the Fantasy EFL list (name or club)
+ *   GET /player?id=12345         -> ONE player, already in the website's compact format, plus his club's games with his goals/assists/cards
+ *
+ * It only reads the same three public Fantasy EFL files the collector reads (players.json, squads.json, rounds.json),
+ * once a minute at most (cached at the edge), and only ever hands back what was asked for. Nothing is written anywhere.
+ * Deploy: Cloudflare dashboard > Workers & Pages > Create > Hello World > Edit code > paste this file > Deploy.
+ * Then paste the worker address into the site: top-right account button > Scrape a player > Scraper address.
+ */
+const BASE = 'https://fantasy.efl.com/json/fantasy/';
+const CORS = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-methods': 'GET, OPTIONS',
+  'access-control-allow-headers': '*',
+  'content-type': 'application/json; charset=utf-8',
+  'cache-control': 'no-store',
+};
+const out = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: CORS });
+
+async function getJson(name, ttl = 60) {
+  const r = await fetch(BASE + name, {
+    headers: { 'user-agent': 'fefl-graphing-player-scraper (personal project)', accept: 'application/json' },
+    cf: { cacheTtl: ttl, cacheEverything: true },
+  });
+  if (!r.ok) throw new Error(name + ' answered HTTP ' + r.status);
+  return r.json();
+}
+
+const fold = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+const r2 = (n) => Math.round(n * 100) / 100;
+const STAT = [['appearances', 'ap'], ['goalsScored', 'g'], ['assists', 'a'], ['keyPasses', 'kp'], ['shotsOnTarget', 'sot'], ['cleanSheets', 'cs'], ['clearances', 'cl'], ['blocks', 'bl'], ['tackles', 'tk'], ['interceptions', 'int'], ['saves', 'sv']];
+
+/** Same rule the collector uses: 'rising' if the newest round beats the average of the two before it by 2+, 'falling' if it is 2+ below. */
+function trend(l3) {
+  if (!l3 || l3.length < 3) return 'flat';
+  const [a, b, c] = l3.map((x) => x.points);
+  const d = c - (a + b) / 2;
+  return d >= 2 ? 'rising' : d <= -2 ? 'falling' : 'flat';
+}
+
+/** Cards from the match events: two yellows in one game are one red (and those yellows do not count towards a ban). */
+function cardsFor(id, rounds) {
+  let yc = 0, rc = 0;
+  for (const r of rounds) for (const g of r.games || []) {
+    let y = 0, red = 0, second = 0;
+    for (const e of g.events || []) {
+      if (e.playerId !== id) continue;
+      const t = fold(e.type).replace(/ /g, '');
+      if (/second|2nd|yellowred/.test(t)) second++;
+      else if (t === 'yellowcard' || t === 'yellow') y++;
+      else if (t === 'redcard' || t === 'red') red++;
+    }
+    if (second) { rc += 1; y = Math.max(0, y - 2); }
+    yc += y; rc += red;
+  }
+  return { yc, rc };
+}
+
+function compact(p, cards) {
+  const s = {};
+  for (const [raw, short] of STAT) s[short] = Number(p[raw]) || 0;
+  const a = Math.max(1, s.ap);
+  const chance = (t) => { const m = /\((\d+)%\)/.exec(t ?? ''); return m ? Number(m[1]) : null; };
+  const o = {
+    id: p.id, c: p.squadId, n: p.displayName, p: p.position, s: p.status,
+    o: Number(p.percentSelected) || 0, t: Number(p.totalPoints) || 0, v: Number(p.averagePoints) || 0,
+    r: p.roundPoints ?? null, l: (p.lastThree || []).map((x) => x.points), tr: trend(p.lastThree),
+    ...s,
+    d: {
+      gpa: r2(s.g / a), apa: r2(s.a / a), gia: r2((s.g + s.a) / a), kpa: r2(s.kp / a), sota: r2(s.sot / a), inta: r2(s.int / a),
+      tka: r2(s.tk / a), cla: r2(s.cl / a), bla: r2(s.bl / a), sva: r2(s.sv / a), csr: r2(s.cs / a), da: r2((s.tk + s.cl + s.bl) / a), ppa: r2((Number(p.totalPoints) || 0) / a),
+    },
+    yc: cards.yc, rc: cards.rc,
+  };
+  if (p.injuryDetails) o.i = { t: p.injuryDetails.type ?? '', c: chance(p.injuryDetails.status), e: p.injuryDetails.expectedEndDate ?? null };
+  if (p.suspensionDetails) o.x = { m: p.suspensionDetails.matches ?? 1, e: p.suspensionDetails.endDate ?? null, w: p.suspensionDetails.description ?? '' };
+  return o;
+}
+
+async function search(q) {
+  const [players, squads] = await Promise.all([getJson('players.json'), getJson('squads.json')]);
+  const club = new Map(squads.map((s) => [s.id, s.name]));
+  const terms = fold(q).split(' ').filter(Boolean);
+  if (!terms.length) return [];
+  const hits = [];
+  for (const p of players) {
+    const hay = fold([p.displayName, p.firstName, p.lastName, club.get(p.squadId)].join(' '));
+    if (!terms.every((t) => hay.includes(t))) continue;
+    const exact = fold(p.lastName) === terms[terms.length - 1] ? 1 : 0;
+    hits.push({ score: exact * 1000 + (Number(p.percentSelected) || 0) + (Number(p.totalPoints) || 0) / 100, p });
+  }
+  hits.sort((a, b) => b.score - a.score);
+  return hits.slice(0, 15).map(({ p }) => ({
+    id: p.id, n: p.displayName, club: club.get(p.squadId) || '', clubId: p.squadId, pos: p.position, status: p.status,
+    own: Number(p.percentSelected) || 0, pts: Number(p.totalPoints) || 0, apps: Number(p.appearances) || 0,
+  }));
+}
+
+async function player(id) {
+  const [players, rounds, squads] = await Promise.all([getJson('players.json'), getJson('rounds.json'), getJson('squads.json')]);
+  const p = players.find((x) => x.id === id);
+  if (!p) return null;
+  const sq = squads.find((s) => s.id === p.squadId) || {};
+  const names = new Map(squads.map((s) => [s.id, s.name]));
+  const games = [];
+  for (const r of rounds) for (const g of r.games || []) {
+    if (g.homeId !== p.squadId && g.awayId !== p.squadId) continue;
+    const ev = (g.events || []).filter((e) => e.playerId === id || e.assistPlayerId === id).map((e) => {
+      const t = fold(e.type);
+      const mine = e.playerId === id;
+      return (mine ? t : 'assist for a ' + t) + (e.minute != null ? " " + e.minute + "'" : '');
+    });
+    games.push({ id: g.id, round: r.roundNumber, date: g.date, status: g.status, home: names.get(g.homeId) || '', away: names.get(g.awayId) || '', hs: g.homeScore, as: g.awayScore, ev });
+  }
+  games.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  return { player: compact(p, cardsFor(id, rounds)), club: { id: sq.id ?? p.squadId, name: sq.name ?? '' }, games, fetchedAt: new Date().toISOString() };
+}
+
+export default {
+  async fetch(request) {
+    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+    const u = new URL(request.url);
+    try {
+      if (u.pathname === '/search') {
+        const q = u.searchParams.get('q') || '';
+        if (q.trim().length < 2) return out({ ok: true, players: [] });
+        return out({ ok: true, players: await search(q) });
+      }
+      if (u.pathname === '/player') {
+        const id = Number(u.searchParams.get('id'));
+        if (!Number.isFinite(id)) return out({ ok: false, error: 'give ?id=<player id>' }, 400);
+        const res = await player(id);
+        return res ? out({ ok: true, ...res }) : out({ ok: false, error: 'no player with that id in Fantasy EFL' }, 404);
+      }
+      return out({ ok: true, name: 'fefl-player', routes: ['/search?q=', '/player?id='] });
+    } catch (e) {
+      return out({ ok: false, error: String(e && e.message || e) }, 502);
+    }
+  },
+};
