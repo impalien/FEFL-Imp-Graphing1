@@ -1,0 +1,22 @@
+name: Club Elo ratings
+on:
+  schedule:
+    - cron: "40 5 * * *"   # once a day, early morning (UTC): Elo only moves when games are played
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  elo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python scripts/elo_scrape.py
+      - name: Save data/elo.json if it changed
+        run: |
+          git config user.name "elo-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add data/elo.json || true
+          if git diff --cached --quiet; then echo "No changes"; else git commit -m "Update Club Elo ratings" && git pull --rebase && git push; fi
