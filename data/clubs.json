@@ -1,175 +1,175 @@
 {
- "updated": "2026-12-07T16:48:43+00:00",
+ "updated": "2026-12-14T22:14:18+00:00",
  "season": "2627",
  "source": "football-data.co.uk",
  "clubs": [
   {
    "club": "Birmingham",
    "league": "Championship",
-   "p": 18,
+   "p": 20,
    "cs": 6,
-   "g2": 12
+   "g2": 13
   },
   {
    "club": "Blackburn",
    "league": "Championship",
-   "p": 18,
+   "p": 20,
    "cs": 5,
-   "g2": 9
+   "g2": 10
   },
   {
    "club": "Bolton",
    "league": "Championship",
-   "p": 18,
+   "p": 20,
    "cs": 4,
-   "g2": 7
+   "g2": 9
   },
   {
    "club": "Bristol City",
    "league": "Championship",
-   "p": 18,
+   "p": 20,
    "cs": 2,
-   "g2": 5
+   "g2": 6
   },
   {
    "club": "Burnley",
    "league": "Championship",
-   "p": 18,
+   "p": 20,
    "cs": 3,
    "g2": 5
   },
   {
    "club": "Cardiff",
    "league": "Championship",
-   "p": 18,
+   "p": 20,
    "cs": 1,
-   "g2": 7
+   "g2": 8
   },
   {
    "club": "Charlton",
    "league": "Championship",
-   "p": 18,
+   "p": 20,
    "cs": 4,
-   "g2": 5
+   "g2": 6
   },
   {
    "club": "Derby",
    "league": "Championship",
-   "p": 18,
-   "cs": 2,
-   "g2": 3
+   "p": 20,
+   "cs": 3,
+   "g2": 4
   },
   {
    "club": "Lincoln",
    "league": "Championship",
-   "p": 18,
-   "cs": 5,
-   "g2": 2
+   "p": 20,
+   "cs": 6,
+   "g2": 4
   },
   {
    "club": "Middlesbrough",
    "league": "Championship",
-   "p": 18,
-   "cs": 5,
-   "g2": 11
+   "p": 20,
+   "cs": 6,
+   "g2": 12
   },
   {
    "club": "Millwall",
    "league": "Championship",
-   "p": 18,
+   "p": 20,
    "cs": 4,
-   "g2": 7
+   "g2": 9
   },
   {
    "club": "Norwich",
    "league": "Championship",
-   "p": 18,
+   "p": 20,
    "cs": 2,
-   "g2": 10
+   "g2": 11
   },
   {
    "club": "Portsmouth",
    "league": "Championship",
-   "p": 18,
-   "cs": 5,
+   "p": 20,
+   "cs": 6,
    "g2": 6
   },
   {
    "club": "Preston",
    "league": "Championship",
-   "p": 18,
+   "p": 20,
    "cs": 2,
    "g2": 4
   },
   {
    "club": "QPR",
    "league": "Championship",
-   "p": 18,
+   "p": 20,
    "cs": 4,
    "g2": 7
   },
   {
    "club": "Sheffield United",
    "league": "Championship",
-   "p": 18,
+   "p": 20,
    "cs": 6,
-   "g2": 7
+   "g2": 8
   },
   {
    "club": "Southampton",
    "league": "Championship",
-   "p": 18,
+   "p": 20,
    "cs": 5,
    "g2": 8
   },
   {
    "club": "Stoke",
    "league": "Championship",
-   "p": 18,
-   "cs": 6,
+   "p": 20,
+   "cs": 7,
    "g2": 9
   },
   {
    "club": "Swansea",
    "league": "Championship",
-   "p": 18,
+   "p": 20,
    "cs": 7,
-   "g2": 9
+   "g2": 10
   },
   {
    "club": "Watford",
    "league": "Championship",
-   "p": 18,
+   "p": 20,
    "cs": 4,
-   "g2": 4
+   "g2": 5
   },
   {
    "club": "West Brom",
    "league": "Championship",
-   "p": 18,
-   "cs": 4,
-   "g2": 8
+   "p": 20,
+   "cs": 5,
+   "g2": 9
   },
   {
    "club": "West Ham",
    "league": "Championship",
-   "p": 18,
+   "p": 20,
    "cs": 5,
    "g2": 9
   },
   {
    "club": "Wolves",
    "league": "Championship",
-   "p": 18,
-   "cs": 6,
-   "g2": 10
+   "p": 20,
+   "cs": 7,
+   "g2": 11
   },
   {
    "club": "Wrexham",
    "league": "Championship",
-   "p": 18,
-   "cs": 5,
-   "g2": 4
+   "p": 20,
+   "cs": 6,
+   "g2": 5
   },
   {
    "club": "AFC Wimbledon",
@@ -279,14 +279,14 @@
   {
    "club": "Oxford",
    "league": "League One",
-   "p": 16,
+   "p": 17,
    "cs": 5,
    "g2": 10
   },
   {
    "club": "Peterboro",
    "league": "League One",
-   "p": 16,
+   "p": 17,
    "cs": 2,
    "g2": 4
   },
@@ -384,9 +384,9 @@
   {
    "club": "Crawley Town",
    "league": "League Two",
-   "p": 16,
-   "cs": 3,
-   "g2": 5
+   "p": 17,
+   "cs": 4,
+   "g2": 6
   },
   {
    "club": "Crewe",
@@ -468,7 +468,7 @@
   {
    "club": "Salford",
    "league": "League Two",
-   "p": 17,
+   "p": 18,
    "cs": 4,
    "g2": 8
   },
@@ -489,14 +489,14 @@
   {
    "club": "Tranmere",
    "league": "League Two",
-   "p": 17,
+   "p": 18,
    "cs": 4,
-   "g2": 8
+   "g2": 9
   },
   {
    "club": "Walsall",
    "league": "League Two",
-   "p": 16,
+   "p": 17,
    "cs": 8,
    "g2": 9
   },
