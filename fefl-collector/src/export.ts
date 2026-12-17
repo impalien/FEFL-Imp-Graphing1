@@ -36,7 +36,14 @@ export interface GameweekRow { n: number; status: string; lock: string | null }
 /** Every gameweek with its fixtures as compact rows: [fixtureId, homeClub, awayClub, kickoff, status, homeScore, awayScore]. A club listed twice in one gameweek is a double gameweek. */
 export function groupFixtures(fixtures: FixtureRow[], gws: GameweekRow[]) {
   const by = new Map<number, FixtureRow[]>();
-  for (const f of fixtures) if (f.round != null) by.set(f.round, [...(by.get(f.round) ?? []), f]);
+  const locks = gws.filter((g) => g.lock).map((g) => ({ n: g.n, t: new Date(g.lock as any).getTime() })).sort((a, b) => a.t - b.t);
+  for (const f of fixtures) {
+    if (f.round == null) continue;
+    let n = f.round;
+    const k = f.kickoff ? new Date(f.kickoff as any).getTime() : 0; // a rearranged game counts in the gameweek it is played
+    if (k && !/postpon|cancel|abandon|void/i.test(f.status ?? '')) for (const l of locks) if (l.t <= k) n = l.n;
+    by.set(n, [...(by.get(n) ?? []), f]);
+  }
   return gws.map((g) => ({
     n: g.n, st: g.status, lock: g.lock,
     g: (by.get(g.n) ?? []).sort((a, b) => String(a.kickoff ?? '').localeCompare(String(b.kickoff ?? '')) || a.id - b.id).map((f) => [f.id, f.home, f.away, f.kickoff ?? null, f.status ?? '', f.hs, f.as]),
