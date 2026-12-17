@@ -2,7 +2,7 @@
 export async function getJson<T>(url: string, retries = 3): Promise<{ data: T; text: string }> {
   for (let i = 0; ; i++) {
     try {
-      const r = await fetch(url, { headers: { 'user-agent': 'fefl-graphing-collector (personal project)', accept: 'application/json' }, signal: AbortSignal.timeout(45_000) });
+      const r = await fetch(`${url}?t=${Date.now()}`, { headers: { 'cache-control': 'no-cache', 'user-agent': 'fefl-graphing-collector (personal project)', accept: 'application/json' }, signal: AbortSignal.timeout(45_000) });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const text = await r.text();
       return { data: JSON.parse(text) as T, text };
