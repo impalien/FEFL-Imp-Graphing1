@@ -59,8 +59,8 @@ async function post(b) {
 }
 async function pool(items, n, fn) { let i = 0; await Promise.all(Array.from({ length: n }, async () => { while (i < items.length) await fn(items[i++]); })); }
 const HEAD = { en: 'FEFL Graphing' };
-async function sendTo(ids, msg) {   // one request can name up to 2000 devices; ttl stops a message turning up hours late on a phone that was off
-  for (let i = 0; i < ids.length; i += 2000) await post({ include_subscription_ids: ids.slice(i, i + 2000), headings: HEAD, contents: { en: msg }, ttl: 1800, priority: 10, idempotency_key: crypto.randomUUID() });
+async function sendTo(ids, msg, head) {   // one request can name up to 2000 devices; ttl stops a message turning up hours late on a phone that was off
+  for (let i = 0; i < ids.length; i += 2000) await post({ include_subscription_ids: ids.slice(i, i + 2000), headings: head ? { en: head } : HEAD, chrome_web_icon: SITE + 'icon-192.png', firefox_icon: SITE + 'icon-192.png', contents: { en: msg }, ttl: 1800, priority: 10, idempotency_key: crypto.randomUUID() });
 }
 
 // ---------- who gets what: the alert list each device saved in Firestore ----------
@@ -126,37 +126,48 @@ async function snapFrom(url, headers) {
   try { const r = await http(url, { headers }, 2, 15000); if (!r.ok) return null; const t = (await r.text()).trim(); if (!t) return null; const j = JSON.parse(t); return j && j.p && typeof j.p === 'object' ? { g: {}, ...j } : null; } catch { return null; }
 }
 const [sw, sg] = await Promise.all([LIVE && KEY ? snapFrom(`${LIVE}/snap`, { 'x-key': KEY }) : null, snapFrom(`${RAW_SNAP}?t=${Date.now()}`, { 'Cache-Control': 'no-cache' })]);
-const prev = [sw, sg].filter(Boolean).sort((a, b) => (b.t || 0) - (a.t || 0))[0] || null;
-say(`previous snapshot: ${prev ? `${sw ? 'worker' : ''}${sw && sg ? '+' : ''}${sg ? 'github' : ''}, ${Math.round((now - (prev.t || 0)) / 6e4)} min old` : 'none (first run, baseline will be saved)'}`);
+let local = null; try { local = JSON.parse(fs.readFileSync(SNAP_OUT, 'utf8')); } catch {}   // last pass of this run: always the truest
+const prev = local || [sw, sg].filter(Boolean).sort((a, b) => (b.t || 0) - (a.t || 0))[0] || null;
+const gw = D.meta && D.meta.gameweek, sameGw = prev && prev.gw === gw;
+const F = ['g','a','cs','','','','t','kp','sot','int','tk','cl','bl','sv','r','ap'];
+for (const id in cur) cur[id].push(num(P[id].r), num(P[id].ap));
+
+// ---------- never go backwards on one read: Fantasy EFL sometimes serves older copies ----------
+const pend = {}, corrected = new Set();
+const confirmed = (key, v) => { let q = prev.pend && prev.pend[key]; if (!q || q.v !== v) q = { v, t: now, n: 0 }; q.n++; pend[key] = q; return q.n >= 5 && now - q.t >= 6e5; };
+if (prev) {
+  for (const m in prev.g) {
+    const o = prev.g[m], c = G[m];
+    if (!c) { if (K[m] && now - K[m] < 5 * 36e5) G[m] = o; continue; }
+    if (c[0] < o[0] || c[1] < o[1]) { if (confirmed('m' + m, c[0] + '-' + c[1])) corrected.add(m); else { c[0] = o[0]; c[1] = o[1]; } }
+  }
+  const hit = new Set(); for (const m in G) { const o = prev.g[m] || [0, 0]; if (G[m][1] > o[1]) hit.add(G[m][2]); if (G[m][0] > o[0]) hit.add(G[m][3]); }
+  for (const id in cur) {
+    const o = prev.p[id]; if (!o) continue;
+    const explained = hit.has(P[id].c) || cur[id][3] > o[3] || cur[id][4] > o[4];
+    cur[id].forEach((v, i) => { if (o[i] == null || v >= o[i] || (i === 14 && !sameGw) || ((i === 6 || i === 14) && explained)) return; if (!confirmed(`p${id}.${i}`, v)) cur[id][i] = o[i]; });
+  }
+}
+for (const id in cur) F.forEach((f, i) => { if (f && P[id][f] != null) P[id][f] = cur[id][i]; });
+for (const r of D.fx || []) for (const g of r.g || []) if (G[g[0]]) { g[5] = G[g[0]][0]; g[6] = G[g[0]][1]; }
+const held = JSON.stringify(D); if (!DRY) fs.writeFileSync(STATS, held);
 
 // ---------- what changed ----------
-const ev = [];
-const body = { t: now, gw: D.meta && D.meta.gameweek, p: cur, g: G, s: prev && prev.s };
+const body = { t: now, gw, p: cur, g: G, pend, s: prev && prev.s };
 let rebase = '';
 if (!prev) rebase = 'baseline saved';
-else if (prev.t && now - prev.t > STALE_MS) rebase = `last snapshot is ${Math.round((now - prev.t) / 6e4)} min old: not sending stale news`;
-else if (Object.keys(cur).filter(id => prev.p[id] && cur[id][6] < prev.p[id][6]).length > 60) rebase = 'many totals went DOWN at once (new season or data reset)';
-
+else if (prev.t && now - prev.t > STALE_MS) rebase = 'old snapshot: not sending stale news';
+const sn = p => String(p.n).trim().split(/\s+/).pop();
+const curMatch = club => Object.keys(G).filter(k => (G[k][2] === club || G[k][3] === club) && K[k] && K[k] <= now).sort((x, y) => K[y] - K[x])[0];
+const title = m => {   // every message: the match and the score, plus which game in a double gameweek
+  if (!m) return 'FEFL Graphing';
+  const [hs, as, h, a] = G[m], R = (D.fx || []).find(r => r.n === gw);
+  const dg = club => ((R && R.g) || []).filter(g => g[1] === club || g[2] === club).sort((x, y) => Date.parse(x[3]) - Date.parse(y[3]));
+  let tag = ''; for (const c of [h, a]) { const L = dg(c), i = L.findIndex(g => String(g[0]) === String(m)); if (L.length > 1 && i >= 0) { tag = ` · ${C[c]} game ${i + 1} of ${L.length}`; break; } }
+  return `${C[h] || 'Home'} ${hs} - ${as} ${C[a] || 'Away'}${tag}`;
+};
+const ev = [];
 if (!rebase) {
-  const ids = Object.keys(cur).filter(id => prev.p[id]);
-  const up = (id, i) => cur[id][i] > prev.p[id][i];
-  const sn = p => String(p.n).trim().split(/\s+/).pop();
-  const gs = ids.filter(id => up(id, 0)), as = ids.filter(id => up(id, 1)), used = new Set();
-  for (const id of gs) {
-    const a = as.find(k => k != id && !used.has(k) && P[k].c === P[id].c); if (a) used.add(a);
-    ev.push([`⚽ ${sn(P[id])} scored` + (a ? ` (assist: ${sn(P[a])})` : ''), 'gl', id]);
-    if (a) ev.push([`🎯 ${sn(P[a])} assisted ${sn(P[id])}'s goal`, 'as', a, [id]]);   // owners of both players get one message, not two
-  }
-  for (const a of as) if (!used.has(a)) ev.push([`🎯 ${sn(P[a])} got an assist`, 'as', a]);
-  for (const id of ids) {
-    if (up(id, 3)) ev.push([`🟨 ${sn(P[id])} was booked`, 'yc', id]);
-    if (up(id, 4)) ev.push([`🟥 ${sn(P[id])} was sent off`, 'rc', id]);
-    if (up(id, 5)) ev.push([`🧤 ${sn(P[id])} saved a penalty`, 'pen', id]);
-  }
-  const conceded = new Set();
-  for (const m in G) { const a = prev.g[m] || [0, 0]; if (G[m][1] > a[1]) conceded.add(G[m][2]); if (G[m][0] > a[0]) conceded.add(G[m][3]); }
-  for (const id of ids) if (conceded.has(P[id].c) && /^(GK|DEF)/i.test(P[id].p || '') && P[id].r != null) ev.push([`🥅 ${C[P[id].c] || 'Their club'} conceded: ${sn(P[id])} loses clean sheet points`, 'gc', id]);
-  // every time a player gains or loses points that no other message already explains: work out what moved, e.g. "+2 interception"
   const IDX = { kp: 7, sot: 8, int: 9, tk: 10, cl: 11, bl: 12, sv: 13 }, NAME = { kp: 'key pass', sot: 'shot on target', int: 'interception', tk: 'tackle', cl: 'clearance', bl: 'block', sv: 'save' };
   const RULE = { MID: { int: 2, sot: 1 }, FWD: { sot: 1 } }, STEP = { MID: ['kp'], FWD: ['kp'], DEF: ['tk', 'cl', 'bl'], GK: ['sv'] };
   const plural = (k, n) => n === 1 ? `1 ${NAME[k]}` : k === 'sot' ? `${n} shots on target` : `${n} ${NAME[k]}s`, fmt = (pts, k, n) => n === 1 ? `+${pts} ${NAME[k]}` : `+${pts} from ${plural(k, n)}`;
@@ -170,74 +181,57 @@ if (!rebase) {
     else if (rest > 0 && moved.length > 1) o.push(`+${rest} from ${moved.map(k => NAME[k] + 's').join(' and ')}`);
     return o.join(', ');
   };
-  const have = new Set(ev.map(e => String(e[2]))), pts = [];
-  for (const id of ids) {
-    const a = prev.p[id], b = cur[id]; if (a.length < 8 || have.has(String(id))) continue;
-    const d = Math.round((b[6] - a[6]) * 10) / 10; if (!d) continue;
-    const n = Math.abs(d), w = n === 1 ? 'point' : 'points', r = d > 0 ? why(P[id], a, b, d) : '';
-    pts.push([d > 0 ? `📈 ${sn(P[id])} ${r || `gained ${n} ${w}`}` : `📉 ${sn(P[id])} lost ${n} ${w}`, 'pt', id]);
+  const ids = Object.keys(cur).filter(id => prev.p[id]);
+  const up = (id, i) => cur[id][i] > (prev.p[id][i] ?? cur[id][i]);
+  const delta = id => Math.round((cur[id][6] - prev.p[id][6]) * 10) / 10;
+  const tail = id => { const d = delta(id); return d ? `\n${d > 0 ? '+' : ''}${d} pts · ${cur[id][14]} this gameweek` : ''; };
+  const gs = ids.filter(id => up(id, 0)), as = ids.filter(id => up(id, 1)), used = new Set(), done = new Set();
+  const push = (text, type, id, extra = []) => { done.add(id); ev.push({ text, type, id, extra, m: curMatch(P[id].c) }); };
+  for (const id of gs) {
+    const a = as.find(k => k !== id && !used.has(k) && P[k].c === P[id].c); if (a) used.add(a);
+    push(`⚽ Goal: ${sn(P[id])}${a ? ` (assist ${sn(P[a])})` : ''}${tail(id)}`, 'gl', id);
+    if (a) push(`🅰️ Assist: ${sn(P[a])} (goal by ${sn(P[id])})${tail(a)}`, 'as', a, [id]);
   }
-  // A big pile of points changes at once is the league being rescored, not news. Otherwise send them, newest-most-important first.
-  if (pts.length > 150) say(`${pts.length} points changes at once look like a rescore: points messages skipped this run`);
-  else ev.push(...pts.slice(0, 80));
+  for (const id of as) if (!used.has(id)) push(`🅰️ Assist: ${sn(P[id])}${tail(id)}`, 'as', id);
+  for (const id of ids) {
+    if (done.has(id)) continue;
+    const p = P[id], d = delta(id), m = curMatch(p.c), old = m && prev.g[m];
+    const let_in = old && (p.c === G[m][2] ? G[m][1] > old[1] : G[m][0] > old[0]);
+    if (up(id, 4)) push(`🟥 Red card: ${sn(p)}${tail(id)}`, 'rc', id);
+    else if (up(id, 3)) push(`🟨 Yellow card: ${sn(p)}${tail(id)}`, 'yc', id);
+    else if (up(id, 5)) push(`🧤 Penalty saved: ${sn(p)}${tail(id)}`, 'pen', id);
+    else if (let_in && d < 0 && /^(GK|DEF)/i.test(p.p || '')) push(`🥅 Goal conceded: ${sn(p)}${tail(id)}`, 'gc', id);
+    else if (d > 0) push(`➕ ${sn(p)}: ${why(p, prev.p[id], cur[id], d) || (up(id, 15) ? `+${d} for appearing` : up(id, 2) ? `+${d} clean sheet` : `+${d} pts`)}\n${cur[id][14]} pts this gameweek`, 'pt', id);
+    else if (d < 0) push(`➖ ${sn(p)}: ${d} pts (correction)\n${cur[id][14]} pts this gameweek`, 'pt', id);
+  }
 }
-
-const PRI = { gl: 0, rc: 0, pen: 0, as: 1, gc: 2, yc: 3, pt: 4 };
-ev.sort((a, b) => PRI[a[1]] - PRI[b[1]]);
-const bells = prev && !rebase ? Object.keys(G).filter(m => { const a = prev.g[m] || [0, 0]; return G[m][0] + G[m][1] !== a[0] + a[1]; }) : [];
-const byType = {}; ev.forEach(e => byType[e[1]] = (byType[e[1]] || 0) + 1);
-say(`detected: ${ev.length} player events ${JSON.stringify(byType)}, ${bells.length} match score changes${rebase ? ` | no messages this run: ${rebase}` : ''}`);
-ev.slice(0, 6).forEach(e => say('  ' + e[0]));
+if (ev.length > 250) { say(`${ev.length} changes at once looks like a rescore: not sent`); ev.length = 0; }
+const bells = rebase ? [] : Object.keys(G).filter(m => { const a = prev.g[m] || [0, 0]; return G[m][0] !== a[0] || G[m][1] !== a[1]; });
+// save the baseline BEFORE sending, so nothing can ever be sent twice
+fs.mkdirSync(path.dirname(SNAP_OUT), { recursive: true }); fs.writeFileSync(SNAP_OUT, JSON.stringify(body));
+fs.writeFileSync(path.join(path.dirname(SNAP_OUT), 'live'), Object.values(K).some(t => t && now > t - 6e5 && now < t + 135 * 6e4) ? '1' : '0');
+say(`detected ${ev.length} player events, ${bells.length} score changes ${rebase}`);
+ev.slice(0, 6).forEach(e => say('  -> ' + title(e.m) + ' | ' + e.text.replace(/\n/g, ' / ')));
 
 // ---------- send ----------
-if (!rebase && (ev.length || bells.length)) {
-  if (!DRY && (!E.ONESIGNAL_APP_ID || !E.ONESIGNAL_API_KEY)) { say('!! ONESIGNAL_APP_ID / ONESIGNAL_API_KEY are not set in GitHub secrets: NOTHING WAS SENT'); console.log('::warning::OneSignal secrets missing, no notifications sent'); }
-  else {
-    const reg = await registry(); say(regLine(reg));
-    if (reg.error) console.log('::warning::Could not read the alert list from Firestore, so nothing could be sent. See the Notifications summary.');
-    const subs = reg.subs, has = (set, k) => set.has(String(k));
-    const line = m => `${C[G[m][2]] || 'Home'} ${G[m][0]}-${G[m][1]} ${C[G[m][3]] || 'Away'}`;
-    const curMatch = club => Object.keys(G).filter(k => (G[k][2] === club || G[k][3] === club) && K[k] && K[k] <= now).sort((x, y) => K[y] - K[x])[0];   // the club's most recent kickoff
-    const jobs = [], told = new Map(), tellN = (sid, m) => told.get(sid + '|' + m) || 0;
-    const add = (msg, ids) => { ids = [...new Set(ids)]; if (ids.length) jobs.push([msg, ids]); };
-
-    // 1) match bells for score changes come first
-    for (const m of bells) {
-      const a = prev.g[m] || [0, 0], Hm = C[G[m][2]] || 'Home', A = C[G[m][3]] || 'Away', d = G[m][0] + G[m][1] - (a[0] + a[1]);
-      const msg = d < 0 ? `🚫 Goal chalked off. ${line(m)}` : `⚽ ${G[m][0] > a[0] ? Hm : A} score! ${line(m)}`;
-      jobs.push({ m, d, msg });
-    }
-    // 2) player events: owners (alert type switched on) and bell-ringers who do not already get it as owners
-    const pj = [];
-    for (const [msg, type, own, extra = []] of ev) {
-      const to = new Set();
-      for (const s of subs) {
-        const owner = has(s.p, own) && s.t.has(type) && !extra.some(x => has(s.p, x));
-        const bell = has(s.bp, own) && !(has(s.p, own) && s.t.has(type));
-        if (owner || bell) to.add(s.id);
-      }
-      const m = (type === 'gl' || type === 'rc' || type === 'pen') && P[own] ? curMatch(P[own].c) : null;
-      if (m && type === 'gl') for (const sid of to) told.set(sid + '|' + m, tellN(sid, m) + 1);   // they already heard about this goal
-      pj.push({ msg, type, own, m, to });
-    }
-    // score-change bells: skip a device that was already told about those goals through a player message
-    for (const j of jobs.splice(0)) {
-      const ids = subs.filter(s => has(s.bm, j.m) && (j.d < 0 || tellN(s.id, j.m) < j.d)).map(s => s.id);
-      add(j.msg, ids);
-    }
-    for (const j of pj) {
-      add(j.msg, [...j.to]);
-      if (j.m && (j.type === 'rc' || j.type === 'pen')) add(`${j.msg}. ${line(j.m)}`, subs.filter(s => has(s.bm, j.m) && !j.to.has(s.id)).map(s => s.id));   // red cards and penalty saves also go to the match bell
-    }
-    const todo = jobs.slice(0, MAX_JOBS);
-    todo.slice(0, 8).forEach(([msg, ids]) => say(`  -> ${ids.length} device(s): ${msg}`));
-    await pool(todo, 4, ([msg, ids]) => sendTo(ids, msg));
-    const total = todo.reduce((n, j) => n + j[1].length, 0);
-    say(`${DRY ? 'DRY RUN, nothing sent. ' : ''}OneSignal: ${todo.length} message(s) for ${total} device delivery(ies) -> accepted ${st.sent}, not delivered ${st.none}, failed ${st.fail}, skipped (time budget) ${st.skipped}`);
-    if (!todo.length && !reg.error) say(subs.length ? 'events were detected but nobody has those players or bells on their alert list: nothing to send' : 'nobody is on the alert list yet (open the site, switch notifications on, tap Send a test notification)');
-    st.errs.forEach(e => say('  error: ' + e));
-    if (st.fail) console.log('::warning::Some notifications failed to send. Open this run and read the Notifications summary.');
+if (ev.length || bells.length) {
+  const reg = await registry(); say(regLine(reg));
+  const subs = reg.subs, has = (set, k) => set.has(String(k)), jobs = [], told = new Set();
+  for (const e of ev) {
+    const ids = subs.filter(s => (has(s.p, e.id) && s.t.has(e.type) && !e.extra.some(x => has(s.p, x))) || (has(s.bp, e.id) && !(has(s.p, e.id) && s.t.has(e.type)))).map(s => s.id);
+    if (e.type === 'gl') ids.forEach(i => told.add(i + '|' + e.m));
+    jobs.push([title(e.m), e.text, ids]);
   }
+  for (const m of bells) {
+    const a = prev.g[m] || [0, 0], who = G[m][0] > a[0] ? C[G[m][2]] : C[G[m][3]];
+    const text = corrected.has(m) ? '🚫 Score corrected' : `⚽ Goal for ${who}`;
+    jobs.push([title(m), text, subs.filter(s => has(s.bm, m) && !told.has(s.id + '|' + m)).map(s => s.id)]);
+  }
+  const todo = jobs.filter(j => j[2].length).slice(0, MAX_JOBS);
+  todo.slice(0, 8).forEach(j => say(`  -> ${j[2].length}: ${j[0]} | ${j[1].replace(/\n/g, ' ')}`));
+  if (todo.length && !DRY && (!E.ONESIGNAL_APP_ID || !E.ONESIGNAL_API_KEY)) say('OneSignal secrets missing: nothing sent');
+  else await pool(todo, 4, ([h, text, ids]) => sendTo(ids, text, h));
+  say(`OneSignal accepted ${st.sent}, not delivered ${st.none}, failed ${st.fail}`); st.errs.forEach(e => say('  error: ' + e));
 }
 
 // ---------- publish (everything below is an extra and can fail without losing the notifications above) ----------
@@ -249,11 +243,11 @@ const put = async (kind, b) => {
   workerBad = true;
   return false;
 };
-const statsOk = await put('stats', raw);
+const sig = x => x.replace(/"generatedAt":"[^"]*"/, ''); body.h = crypto.createHash('sha1').update(sig(held)).digest('hex');
+const statsOk = prev && prev.h === body.h ? true : await put('stats', held);
 if (JSON.stringify(prev && prev.s) !== JSON.stringify(sched)) { if (await put('sched', JSON.stringify(sched))) body.s = sched; } else body.s = sched;   // kickoff times only when they changed (saves Worker writes)
-const same = prev && JSON.stringify(prev.p) === JSON.stringify(cur) && JSON.stringify(prev.g) === JSON.stringify(G);
 const snapStr = JSON.stringify(body);
-fs.mkdirSync(path.dirname(SNAP_OUT), { recursive: true }); fs.writeFileSync(SNAP_OUT, snapStr);
-const snapOk = same && sw && Math.abs((sw.t || 0) - now) < 30 * 6e4 ? true : await put('snap', snapStr);
+fs.writeFileSync(SNAP_OUT, snapStr);
+const snapOk = prev && prev.h === body.h ? true : await put('snap', snapStr);
 say(`published: stats ${statsOk ? 'ok' : 'FAILED (site falls back to the GitHub copy)'}, snapshot ${snapOk ? 'ok' : 'Worker copy not updated (GitHub copy is used)'}`);
 finish();
