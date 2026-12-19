@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-18T21:59:14+00:00",
+ "updated": "2026-12-19T13:14:50+00:00",
  "source": "football-data.co.uk",
  "fixtures": [
   {
@@ -361,21 +361,6 @@
    "csh": 0.289,
    "csa": 0.159,
    "fit": 0.00046
-  },
-  {
-   "h": "Crewe Alexandra",
-   "a": "Salford City",
-   "date": "2026-12-17",
-   "div": "E3",
-   "ph": 0.314,
-   "pd": 0.259,
-   "pa": 0.427,
-   "ov25": 0.559,
-   "lh": 1.32,
-   "la": 1.58,
-   "csh": 0.206,
-   "csa": 0.267,
-   "fit": 0.00032
   },
   {
    "h": "Northampton Town",
