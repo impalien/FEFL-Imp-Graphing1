@@ -46,4 +46,14 @@ jobs:
           git config user.name "model-bot"
           git config user.email "actions@users.noreply.github.com"
           git add data/matches.json data/team-ratings.json data/predictions.json data/model-report.json data/odds.json || true
-          if git diff --cached --quiet; then echo "No changes"; else git commit -m "Model data $(date -u +'%Y-%m-%d %H:%M')" && git pull --rebase && git push; fi
+          if git diff --cached --quiet; then echo "No changes"; else
+            git commit -m "Model data $(date -u +'%Y-%m-%d %H:%M')"
+            # data/fefl-stats.json was only swapped in as a working copy for the model; put it back so it cannot block the pull
+            git checkout -- . || true
+            ok=0
+            for i in 1 2 3; do
+              if git pull --rebase --autostash -q && git push -q; then ok=1; echo "pushed"; break; fi
+              echo "push attempt $i failed, retrying"; sleep 5
+            done
+            [ "$ok" = 1 ] || { echo "::error::could not push the data files"; exit 1; }
+          fi
