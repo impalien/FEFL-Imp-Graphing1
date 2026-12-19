@@ -43,7 +43,10 @@ jobs:
           SITE_URL: https://impalien.github.io/FEFL-Imp-Graphing1/
         run: |
           mkdir -p snap-out
-          git fetch -q --depth 1 origin data-publish && git show FETCH_HEAD:snap.json > snap-out/snap.json || rm -f snap-out/snap.json
+          git fetch -q --depth 1 origin data-publish || true
+          git show FETCH_HEAD:snap.json > snap-out/snap.json 2>/dev/null || rm -f snap-out/snap.json
+          # The LAST PUBLISHED export is the baseline the integrity check compares against (nothing may vanish, numbers only go one way, scores stay with their club).
+          if git show FETCH_HEAD:fefl-stats.json > snap-out/prev-stats.json 2>/dev/null && [ -s snap-out/prev-stats.json ]; then cp snap-out/prev-stats.json data/fefl-stats.json; fi
           end=$(( $(date +%s) + 3000 ))
           while true; do
             (cd fefl-collector && OUT_FILE=../data/fefl-stats.json npx tsx src/run.ts --force) || echo "::warning::collect failed"
