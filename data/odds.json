@@ -1,22 +1,7 @@
 {
- "updated": "2026-12-19T23:51:12+00:00",
+ "updated": "2026-12-20T04:45:04+00:00",
  "source": "football-data.co.uk",
  "fixtures": [
-  {
-   "h": "West Bromwich Albion",
-   "a": "Sheffield United",
-   "date": "2026-12-18",
-   "div": "E1",
-   "ph": 0.443,
-   "pd": 0.287,
-   "pa": 0.269,
-   "ov25": 0.446,
-   "lh": 1.4,
-   "la": 1.04,
-   "csh": 0.353,
-   "csa": 0.247,
-   "fit": 0.00057
-  },
   {
    "h": "Birmingham City",
    "a": "West Ham United",
@@ -181,21 +166,6 @@
    "csh": 0.333,
    "csa": 0.267,
    "fit": 0.00036
-  },
-  {
-   "h": "Cambridge United",
-   "a": "Stevenage",
-   "date": "2026-12-18",
-   "div": "E2",
-   "ph": 0.446,
-   "pd": 0.284,
-   "pa": 0.27,
-   "ov25": 0.437,
-   "lh": 1.38,
-   "la": 1.02,
-   "csh": 0.361,
-   "csa": 0.252,
-   "fit": 0.00031
   },
   {
    "h": "Barnsley",
