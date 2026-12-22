@@ -50,7 +50,8 @@ jobs:
           end=$(( $(date +%s) + 3000 ))
           while true; do
             (cd fefl-collector && OUT_FILE=../data/fefl-stats.json npx tsx src/run.ts --force) || echo "::warning::collect failed"
-            node notify.mjs || echo "::warning::notify failed"
+            # notifications come from ONE place only: the live loop. Here the export is also handed to the Worker.
+            [ -n "$LIVE_URL" ] && curl -sf -m 30 -X PUT "${LIVE_URL%/}/publish?kind=stats" -H "x-key: $PUBLISH_KEY" --data-binary @data/fefl-stats.json >/dev/null || true
             d=$(mktemp -d); cp data/fefl-stats.json "$d/"; cp snap-out/snap.json "$d/" 2>/dev/null || true
             ( cd "$d" && git init -q -b data-publish && git config user.name fefl-collector && git config user.email actions@users.noreply.github.com && git add -A && git commit -qm stats && git push -q -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" data-publish ) || echo "::warning::publish failed"
             [ "$(cat snap-out/live 2>/dev/null)" = 1 ] && [ $(date +%s) -lt $end ] || break
