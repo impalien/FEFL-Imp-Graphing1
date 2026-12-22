@@ -9,6 +9,7 @@
 //   - per-game stat lines are "season totals now minus season totals just before kick-off", never guessed
 export const STAT_KEYS = ['appearances', 'goalsScored', 'assists', 'keyPasses', 'shotsOnTarget', 'cleanSheets', 'clearances', 'blocks', 'tackles', 'interceptions', 'saves'];
 const MIN = 60e3, HOUR = 3600e3;
+export const CS_PTS = 5;
 export const HOLD_MS = 20e3, CONFIRM_N = 3, CONFIRM_MS = 45e3;
 export const DEAD = /postpon|cancel|abandon|void/i;
 const num = v => (v == null || v === '' || isNaN(+v)) ? 0 : +v;
@@ -101,6 +102,9 @@ export function step(S, input, now, opt = {}) {
     let gs = S.games[gid]; const first = !gs;
     if (first) gs = S.games[gid] = { hs: null, as: null, st: g.status, ko: h.ko, h: g.homeId, a: g.awayId, ev: [], fin: 0, init: false, dec: null };
     const playingNow = isPlaying(g) || h.fin || g.homeScore != null;
+    // loop started after kick-off: use the last full export taken before it as the starting line
+    const F = input.fallback;
+    if (!S.base[gid] && F && F.t < h.ko && h.ko - F.t < 40 * HOUR) { const b = {}; for (const id in cur) if ((who[id].c === g.homeId || who[id].c === g.awayId) && F.players[id]) b[id] = F.players[id]; S.base[gid] = b; }
     // score
     let nh = g.homeScore == null ? null : num(g.homeScore), na = g.awayScore == null ? null : num(g.awayScore);
     // the match events carry the truth too: goals + penalties + own goals per side
@@ -137,6 +141,19 @@ export function step(S, input, now, opt = {}) {
   out.title = title;
   const nameOf = id => (who[id] && who[id].n) || (S.names && S.names[id]) || 'Player';
   const conceded = new Set();
+  // ONE rule, applied centrally: a keeper/defender whose side has conceded loses this game's clean sheet at once,
+  // without waiting for Fantasy EFL. Once the game is finalised Fantasy EFL's own figure is trusted again.
+  for (const gid in gameInfo) {
+    const { h, gs } = gameInfo[gid], base = S.base[gid]; if (!base || h.fin) continue;
+    for (const [club, against] of [[gs.h, gs.as], [gs.a, gs.hs]]) {
+      if (!(against > 0)) continue;
+      for (const id in cur) {
+        const c = cur[id], w = who[id];
+        if ((S.keep && S.keep[gid + ':' + id]) || w.c !== club || !/^(g|d)/i.test(w.pos) || !base[id] || !(c[5] > base[id][5])) continue;
+        c[5] -= 1; c[11] -= CS_PTS; if (c[12] != null) c[12] -= CS_PTS; conceded.add(club);
+      }
+    }
+  }
 
   // ---- 4. announce new match events (goals first, so an assist can be joined to its goal)
   const pend = S.pend;
