@@ -47,7 +47,7 @@ export async function fetchBoards(fetchFn, now) {
   const days = [ymd(d)]; if (d.getUTCHours() < 4) days.push(ymd(new Date(now - 864e5)));
   const all = [];
   await Promise.all(LEAGUES.flatMap(l => days.map(async day => {
-    try { const r = await fetchFn(`https://site.api.espn.com/apis/site/v2/sports/soccer/${l}/scoreboard?dates=${day}`); if (r.ok) all.push(...parseScoreboard(await r.json())); } catch { /* ESPN being down changes nothing */ }
+    try { const r = await fetchFn(`https://site.api.espn.com/apis/site/v2/sports/soccer/${l}/scoreboard?dates=${day}`); if (r.ok) all.push(...parseScoreboard(await r.json()).map(e => ({ ...e, league: l }))); } catch { /* ESPN being down changes nothing */ }
   })));
   return all;
 }
@@ -65,3 +65,24 @@ export function observe(st, gid, espn, fefl, now) {
   return verdict;
 }
 export function raceSummary(st) { const r = st.race, n = r.length; if (!n) return { n: 0 }; const lead = r.map(x => x.espnLeadSec).sort((a, b) => a - b); return { n, espnFirst: lead.filter(x => x > 0).length, feflFirst: lead.filter(x => x <= 0).length, medianEspnLeadSec: lead[Math.floor(n / 2)] }; }
+
+/** ESPN request with a second host, because the first sometimes refuses non-browser clients. */
+export async function espnFetch(u) {
+  const get = x => fetch(x, { signal: AbortSignal.timeout(8000) });
+  try { const r = await get(u); if (r.ok) return r; } catch { /* try the other host */ }
+  return get(u.replace('//site.api.', '//site.web.api.'));
+}
+/** ESPN match summary -> players taken off: [{ side: 'home'|'away', name, minute }] */
+export function subsOff(j) {
+  const out = [], on = new Set(), all = new Map();
+  for (const t of (j && j.rosters) || []) for (const x of t.roster || []) if (x.athlete) { all.set(x.athlete.id, { side: t.homeAway, name: x.athlete.displayName }); if (x.starter) on.add(x.athlete.id); }
+  for (const e of (j && j.keyEvents) || []) {
+    const minute = parseInt((e.clock && e.clock.displayValue) || '', 10);
+    if (!minute || !/substitution/i.test((e.type && e.type.text) || '')) continue;
+    const ids = (e.participants || []).map(p => p.athlete && p.athlete.id).filter(Boolean);
+    const off = ids.find(i => on.has(i)), came = ids.find(i => !on.has(i));
+    if (off && all.has(off)) { out.push({ ...all.get(off), minute }); on.delete(off); }
+    if (came) on.add(came);
+  }
+  return out;
+}
