@@ -6,9 +6,10 @@
 // every push has a deterministic idempotency key so even two loops running at once cannot send the same message twice.
 import fs from 'node:fs';
 import crypto from 'node:crypto';
-import { step, emptyState, nextKickoff, HOLD_MS } from './core.mjs';
-import { fetchBoards, mapGames, observe, raceSummary } from './espn.mjs';
+import { step, emptyState, nextKickoff, evType, HOLD_MS } from './core.mjs';
+import { fetchBoards, mapGames, observe, raceSummary, espnFetch, subsOff, norm } from './espn.mjs';
 
+const STAT_KEYS_SHORT = ['ap', 'g', 'a', 'kp', 'sot', 'cs', 'cl', 'bl', 'tk', 'int', 'sv'];
 const E = process.env, ARGV = process.argv.slice(2);
 const ONCE = ARGV.includes('--once'), DRY = ARGV.includes('--dry') || E.DRY === '1';
 const FEFL = (E.FEFL_BASE || 'https://fantasy.efl.com/json/fantasy/').replace(/\/?$/, '/');
@@ -158,13 +159,52 @@ async function saveState(force) {
   if (await wput('state', s)) { lastSave = s; lastSaveAt = now; }
 }
 
+const FALLBACK = (() => { try { const d = JSON.parse(fs.readFileSync('data/fefl-stats.json', 'utf8')); return { t: Date.parse(d.meta.generatedAt), players: Object.fromEntries(d.players.map(p => [p.id, STAT_KEYS_SHORT.map(k => +p[k] || 0)])) }; } catch { return null; } })();
+
+/** A keeper/defender taken off before his side first conceded keeps the clean sheet. Only possible if that goal came after 60'. */
+const KS = { boards: [], at: 0, seen: {} };
+function samePlayer(name, pool) {
+  const n = norm(name), last = n.split(' ').pop();
+  let hit = pool.filter(p => norm(`${p.firstName || ''} ${p.lastName || ''}`) === n || norm(p.displayName) === n);
+  if (hit.length !== 1) { const sur = pool.filter(p => norm(p.lastName || p.displayName).split(' ').pop() === last); hit = sur.length > 1 ? sur.filter(p => norm(p.firstName || p.displayName)[0] === n[0]) : sur; }
+  return hit.length === 1 ? hit[0] : null;
+}
+async function keepSheets(rounds, players, now) {
+  if (!USE_ESPN) return;
+  const want = [];
+  for (const r of rounds) for (const g of r.games || []) {
+    if (!/^playing|^live|^in.?play|^started/i.test(g.status || '') || now - (KS.seen[g.id] || 0) < 20e3) continue;
+    const firstGoal = side => Math.min(999, ...(g.events || []).filter(e => /^(g|og)$/.test(evType(e)) && String(e.side).toLowerCase().startsWith(side) && +e.minute).map(e => +e.minute));
+    const first = { home: firstGoal('a'), away: firstGoal('h') };   // the minute each side first conceded
+    if (Object.values(first).some(m => m > 60 && m < 999)) want.push({ g, first });
+  }
+  if (!want.length) return;
+  const f = ESPN_URL ? (u => espnFetch(u.replace('https://site.api.espn.com/apis/site/v2/sports/soccer', ESPN_URL))) : espnFetch;
+  if (now - KS.at > 10 * 60e3 || !KS.boards.length) { KS.boards = await fetchBoards(f, now); KS.at = now; }
+  const byId = Object.fromEntries(squads.map(s => [s.id, s]));
+  const map = mapGames(want.map(w => w.g), byId, KS.boards);
+  S.keep = S.keep || {};
+  for (const k in S.keep) if (now - S.keep[k] > 12 * 3600e3) delete S.keep[k];
+  await Promise.all(want.filter(w => map[w.g.id]).map(async ({ g, first }) => {
+    KS.seen[g.id] = now;
+    const r = await f(`https://site.api.espn.com/apis/site/v2/sports/soccer/${map[g.id].league}/summary?event=${map[g.id].id}`);
+    if (!r.ok) return;
+    for (const s of subsOff(await r.json())) {
+      if (!(first[s.side] < 999 && s.minute < first[s.side])) continue;
+      const p = samePlayer(s.name, players.filter(x => x.squadId === (s.side === 'home' ? g.homeId : g.awayId)));
+      if (p) S.keep[g.id + ':' + p.id] = now; else say('clean sheet check: no match for ' + s.name);
+    }
+  }));
+}
+
 async function tick() {
   const now = Date.now();
   const [rj, pj] = await Promise.all([feflGet('rounds.json'), feflGet('players.json')]);
   if (now - squadsAt > 30 * 60e3 || !squads.length) { try { squads = (await feflGet('squads.json')).data; squadsAt = now; } catch (e) { say('squads.json: ' + e.message); squadsAt = now - 25 * 60e3; } }
   if (!Array.isArray(rj.data) || !rj.data.length || !Array.isArray(pj.data) || pj.data.length < 100) throw new Error('Fantasy EFL answered with something that does not look right: ignored');
   DIAG.lastFefl = now; if (rj.changed || pj.changed) { DIAG.lastChange = now; lastData = now; }
-  const out = step(S, { rounds: rj.data, players: pj.data, squads }, now, { holdMs: HOLD });
+  await Promise.race([keepSheets(rj.data, pj.data, now).catch(e => say('clean sheet check: ' + e.message)), sleep(4000)]);   // a slow ESPN never holds up scores or alerts
+  const out = step(S, { rounds: rj.data, players: pj.data, squads, fallback: FALLBACK }, now, { holdMs: HOLD });
   DIAG.phase = out.phase; DIAG.ticks++;
   const early = await espnCheck(out, now).catch(e => { ES.last = 'ESPN: ' + e.message; return []; });
   out.bells = out.bells.filter(b => !S.sent[b.key]);   // a score the early ESPN bell already announced is not announced twice
