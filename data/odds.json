@@ -1,21 +1,21 @@
 {
- "updated": "2026-12-21T22:29:55+00:00",
+ "updated": "2026-12-22T15:00:03+00:00",
  "source": "football-data.co.uk",
  "fixtures": [
   {
-   "h": "Colchester United",
-   "a": "Fleetwood Town",
-   "date": "2026-12-20",
-   "div": "E3",
-   "ph": 0.335,
-   "pd": 0.281,
-   "pa": 0.385,
-   "ov25": 0.499,
-   "lh": 1.26,
-   "la": 1.38,
-   "csh": 0.252,
-   "csa": 0.284,
-   "fit": 0.00065
+   "h": "Mansfield Town",
+   "a": "Leyton Orient",
+   "date": "2026-12-22",
+   "div": "E2",
+   "ph": 0.458,
+   "pd": 0.262,
+   "pa": 0.28,
+   "ov25": 0.579,
+   "lh": 1.68,
+   "la": 1.28,
+   "csh": 0.278,
+   "csa": 0.186,
+   "fit": 0.00087
   }
  ]
 }
