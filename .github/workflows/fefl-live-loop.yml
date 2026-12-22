@@ -1,0 +1,36 @@
+name: FEFL live loop
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "*/10 11-22 * * *"   # backstop; the Worker also starts it
+concurrency:
+  group: fefl-live-loop
+  cancel-in-progress: false
+permissions:
+  contents: write
+  actions: write
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Live scores, points, notifications and minutes
+        env:
+          LIVE_URL: ${{ vars.LIVE_URL || 'https://fefl-live.impthealien2.workers.dev' }}
+          PUBLISH_KEY: ${{ secrets.PUBLISH_KEY }}
+          ONESIGNAL_APP_ID: ${{ secrets.ONESIGNAL_APP_ID }}
+          ONESIGNAL_API_KEY: ${{ secrets.ONESIGNAL_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git config user.name fefl-bot
+          git config user.email actions@users.noreply.github.com
+          save() { python3 scripts/minutes.py && git add data/players.json && { git diff --cached --quiet || { git commit -qm "minutes" && git pull -q --rebase && git push -q; }; }; }
+          node live/live-loop.mjs & L=$!
+          n=0
+          while kill -0 $L 2>/dev/null; do sleep 20; n=$((n+1)); if [ $((n % 15)) = 0 ]; then save || echo "::warning::minutes failed"; fi; done
+          save || echo "::warning::minutes failed"
+          wait $L
