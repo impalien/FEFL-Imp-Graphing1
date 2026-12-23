@@ -21,7 +21,12 @@ def get(url, login=False, raw=False, tries=4):
     for i in range(tries):
         try:
             body = urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=40).read().decode('utf-8', 'replace')
-            return body if raw else json.loads(body)
+            if raw: return body
+            try: return json.loads(body)
+            except ValueError:
+                head = body.strip()[:80].replace('\n', ' ')
+                why = 'a login page' if login and not os.environ.get('FEFL_COOKIE') else 'a login page or a block page'
+                raise RuntimeError('Login needed: %s returned %s, not data (starts with: %r). Refresh the FEFL_COOKIE secret, or the site is blocking automated requests.' % (url, why, head))
         except urllib.error.HTTPError as e:
             if e.code < 500 and e.code != 429 or i == tries - 1: raise
         except Exception:
@@ -174,7 +179,9 @@ def probe(gw):
 
 def main(mode):
     if mode == 'discover': return discover()
-    d, gw = archive()
+    try: d, gw = archive()
+    except Exception as e:
+        print('::error::Could not read the game files: %s' % e); sys.exit(1)
     if mode == 'probe': return probe(gw)
     if mode == 'auto' and load('discovery.json', {}).get('checked', '')[:10] != str(NOW.date()):
         try: discover()
