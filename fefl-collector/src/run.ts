@@ -11,7 +11,8 @@ import { STAT_KEYS } from './types.ts';
 import type { StatLine } from './types.ts';
 import type { PlayerAt } from './analytics/teamMetrics.ts';
 import { buildStatsExport } from './export.ts';
-import { reconcile } from './integrity.ts';
+import { reconcile, sourceProblem } from './integrity.ts';
+import { acquireLock, holders, LOCK_KEY, OLD_LOCK_KEY } from './database/lock.ts';
 import * as db from './store.ts';
 
 const force = process.argv.includes('--force');
@@ -22,19 +23,35 @@ await pool.query(SCHEMA); // safe to repeat: only creates what is missing
 const rounds = await collectRounds(); // fetched first: it tells us whether a full collection is due
 const gate = collectionDue(rounds.data, await db.lastRunAt(), now, force);
 console.log(`[collector] ${gate.due ? 'RUNNING' : 'skipping'}: ${gate.why}`);
-fs.writeFileSync('.collector-live', gate.active ? '1' : '0'); // read by the workflow to decide whether to keep looping
 if (!gate.due) { await close(); process.exit(0); }
 
-// Several staggered collectors may wake close together: only one may collect at a time.
-const lock = await pool.connect();
-const got = (await lock.query('select pg_try_advisory_lock(481516) as ok')).rows[0].ok;
-if (!got) { console.log('[collector] another collector is mid-run, skipping'); lock.release(); await close(); process.exit(0); }
+// Exit codes the workflow reads: 0 done (or nothing due: then no file is written), 3 export refused, 75 lock busy, anything else failed.
+const lock = await acquireLock(pool);
+if (!lock) {
+  console.error('[collector] another collector kept the lock: nothing collected, nothing published');
+  for (const h of await holders(pool, [LOCK_KEY, OLD_LOCK_KEY])) console.error(`[collector] lock holder: ${h}`);
+  await close();
+  process.exit(75);
+}
+for (const h of await holders(pool, [OLD_LOCK_KEY])) console.warn(`[collector] something still holds the OLD lock (leaked connection or a second collector): ${h}`);
 const again = collectionDue(rounds.data, await db.lastRunAt(), new Date(), force); // another collector may have just finished
-if (!again.due) { console.log(`[collector] skipping after lock: ${again.why}`); await lock.query('select pg_advisory_unlock(481516)'); lock.release(); await close(); process.exit(0); }
+if (!again.due) { console.log(`[collector] skipping after lock: ${again.why}`); await lock.release(); await close(); process.exit(0); }
+
+// PREV_FILE is the last PUBLISHED export (collect.sh fetches it). If it is there but unreadable the run stops: nothing is published unchecked.
+let prev: any = null;
+const prevFile = process.env.PREV_FILE ?? OUT;
+if (fs.existsSync(prevFile)) prev = JSON.parse(fs.readFileSync(prevFile, 'utf8'));
 
 const runId = await db.startRun(force ? 'manual' : process.env.GITHUB_EVENT_NAME ?? 'local');
 try {
-  const [players, squads] = await Promise.all([collectPlayers(), collectSquads()]);
+  let [players, squads] = await Promise.all([collectPlayers(), collectSquads()]);
+  for (let i = 1; i <= 2; i++) { // a half-built source file usually heals in seconds: fetch again before storing it
+    const why = sourceProblem(prev, players.data);
+    if (!why) break;
+    console.warn(`[collector] download looks incomplete (${why}); fetching again in 30 s (${i}/2)`);
+    await new Promise((res) => setTimeout(res, 30_000));
+    [players, squads] = await Promise.all([collectPlayers(), collectSquads()]);
+  }
   await db.storeRaw(runId, URL_PLAYERS, players.text);
   await db.storeRaw(runId, URL_SQUADS, squads.text);
   await db.storeRaw(runId, URL_ROUNDS, rounds.text);
@@ -118,11 +135,7 @@ try {
   const input = await db.loadExportInput(now);
   const exp = buildStatsExport({ ...input, now });
 
-  // INTEGRITY: compare with the last published export. Nothing that was there may vanish, numbers only go one way, a score stays with its club.
-  // PREV_FILE is the last PUBLISHED export (the workflow fetches it); without it the file this run is about to overwrite is used.
-  let prev: any = null;
-  const prevFile = process.env.PREV_FILE ?? OUT;
-  try { if (fs.existsSync(prevFile)) prev = JSON.parse(fs.readFileSync(prevFile, 'utf8')); } catch (e) { console.warn('[collector] previous export unreadable, integrity compare skipped:', (e as Error).message); }
+  // INTEGRITY: compare with the last published export (read above). Nothing that was there may vanish, numbers only go one way, a score stays with its club.
   const rep = process.env.INTEGRITY_OFF ? { ok: true, errors: [] as string[], warnings: [] as string[], carried: {} as Record<string, number> } : reconcile(prev, exp, { now: now.getTime() });
   const carriedN = Object.values(rep.carried).reduce((a, b) => a + b, 0);
   if (carriedN || rep.warnings.length || rep.errors.length) {
@@ -131,9 +144,11 @@ try {
   }
   if (!rep.ok) {
     await db.finishRun(runId, 'rejected', `export not published: ${rep.errors.join('; ')}`);
+    if (process.env.GITHUB_ACTIONS) console.log(`::error title=Export refused::${rep.errors.join('; ')}`);
     console.error(`[collector] REFUSING TO PUBLISH a broken export, the previous one stays live: ${rep.errors.join('; ')}`);
     process.exitCode = 3;
   } else {
+    await lock.stillHeld();
     const json = JSON.stringify(exp);
     fs.mkdirSync(path.dirname(OUT), { recursive: true });
     fs.writeFileSync(OUT + '.tmp', json); // written whole, then renamed: a reader never sees half a file
@@ -146,7 +161,6 @@ try {
   console.error('[collector] FAILED:', e);
   process.exitCode = 1;
 } finally {
-  try { await lock.query('select pg_advisory_unlock(481516)'); } catch { /* the lock also ends with the connection */ }
-  lock.release();
+  await lock.release();
   await close();
 }
