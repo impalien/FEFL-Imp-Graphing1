@@ -16,6 +16,8 @@
  */
 export interface Integrity { ok: boolean; errors: string[]; warnings: string[]; carried: Record<string, number> }
 
+import { STAT_KEYS as RAW_KEYS } from './types.ts';
+
 /** Season counters that only ever grow. (Total POINTS are not here: a live yellow card or a disallowed goal really does lower them.) */
 const STAT_KEYS = ['ap', 'g', 'a', 'kp', 'sot', 'cs', 'cl', 'bl', 'tk', 'int', 'sv'] as const;
 const FINAL = /complete|final|full/i;
@@ -54,7 +56,11 @@ export function reconcile(prev: any | null, next: any, opts: { now?: number; sta
   const pend: Record<string, Record<string, number>> = prev.meta?.pending ?? {}, newPend: Record<string, Record<string, number>> = {};
   for (const o of prev.players) {
     const n = np.get(o.id);
-    if (!n) { next.players.push({ ...o, z: 1 }); np.set(o.id, o); lost++; bump('players'); continue; }
+    if (!n) {
+      next.players.push({ ...o, z: 1 }); np.set(o.id, o); bump('players'); // still carried: nothing vanishes from the site
+      if (!o.z) lost++; // but one already carried last time is a KNOWN absence, not a new loss (counting it again refused every export)
+      continue;
+    }
     let held = false;
     for (const k of STAT_KEYS) {
       if (num(n[k]) == null || num(o[k]) == null || n[k] >= o[k]) continue;
@@ -65,7 +71,8 @@ export function reconcile(prev: any | null, next: any, opts: { now?: number; sta
     // a card count can only grow
     for (const k of ['yc', 'rc'] as const) if (num(o[k]) != null && (num(n[k]) == null || n[k] < o[k])) { n[k] = o[k]; bump('cards'); }
   }
-  if (lost > Math.max(5, prev.players.length * 0.1)) soft(`${lost} players that were in the last export are missing`);
+  const present = prev.players.filter((p: any) => !p.z).length;
+  if (lost > Math.max(5, present * 0.1)) soft(`${lost} players that were in the last export are missing`);
   else if (lost) warn(`${lost} player(s) missing from this export were carried forward`);
   if (regressed > 40) soft(`${regressed} players' season totals went DOWN (looks like a half-built source file)`);
   else if (regressed) warn(`${regressed} player(s) had a season total that went down; the earlier numbers were kept`);
@@ -152,4 +159,22 @@ export function reconcile(prev: any | null, next: any, opts: { now?: number; sta
   if (R.errors.length) R.ok = false;
   next.meta = { ...(next.meta ?? {}), pending: newPend, integrity: { checked: true, prevAt: prev.meta?.generatedAt ?? null, carried: R.carried, warnings: R.warnings.slice(0, 30) } };
   return R;
+}
+
+/**
+ * A look at the raw players.json BEFORE it is stored: is it obviously thinner than what was last published? It only decides whether to
+ * download again; reconcile() stays the judge of what may be published.
+ */
+export function sourceProblem(prev: any | null, raw: any[]): string | null {
+  if (!Array.isArray(prev?.players)) return null;
+  const by = new Map<number, any>(raw.map((p) => [p.id, p]));
+  const present = prev.players.filter((p: any) => !p.z);
+  let lost = 0, down = 0;
+  for (const o of present) {
+    const n = by.get(o.id);
+    if (!n) lost++;
+    else if (STAT_KEYS.some((k, i) => num(o[k]) != null && num(n[RAW_KEYS[i]]) != null && n[RAW_KEYS[i]] < o[k])) down++;
+  }
+  if (lost > Math.max(5, present.length * 0.1)) return `${lost} players missing`;
+  return down > 40 ? `${down} players' totals went down` : null;
 }
