@@ -1,0 +1,35 @@
+name: Data vault
+on:
+  workflow_dispatch:
+    inputs:
+      mode: {description: "auto, probe, discover, archive or elite", default: "auto"}
+  schedule:
+    - cron: "17 * * * *"
+concurrency: {group: data-vault, cancel-in-progress: false}
+permissions: {contents: write}
+jobs:
+  vault:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Open the vault branch (kept apart so the site is not rebuilt)
+        run: |
+          if git ls-remote --exit-code --heads origin vault >/dev/null; then
+            git fetch --depth=1 origin vault && git worktree add -B vault vault FETCH_HEAD
+          else
+            git worktree add --detach vault && cd vault && git checkout -q --orphan vault && git rm -rfq --ignore-unmatch .
+          fi
+      - name: Collect
+        run: python scripts/vault.py "${{ github.event.inputs.mode || 'auto' }}"
+        env:
+          FEFL_COOKIE: ${{ secrets.FEFL_COOKIE }}
+      - name: Save
+        if: always()
+        run: |
+          cd vault && git add -A
+          git diff --cached --quiet && exit 0
+          git -c user.name=vault-bot -c user.email=actions@users.noreply.github.com commit -qm "vault $(date -u +'%F %H:%M')"
+          git push -q origin HEAD:vault
