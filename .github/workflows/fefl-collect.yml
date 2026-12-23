@@ -1,5 +1,6 @@
 name: FEFL collector
-# No schedule here: the Cloudflare Worker (fefl-live) decides WHEN to run this, from the real kickoff times (nothing overnight).
+# The Cloudflare Worker (fefl-live) decides WHEN to run this: about every 7 minutes around games, about hourly otherwise.
+# One run = one collection (about a minute), so requests never pile up. The schedule is only a safety net if the Worker stops asking.
 on:
   workflow_dispatch:
     inputs:
@@ -7,6 +8,8 @@ on:
         description: 'Collect now'
         type: boolean
         default: true
+  schedule:
+    - cron: '23 11-23/2 * * *'
 
 concurrency:
   group: fefl-collector
@@ -18,7 +21,7 @@ permissions:
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,35 +36,19 @@ jobs:
       - name: Install
         working-directory: fefl-collector
         run: npm install --no-audit --no-fund
-      - name: Collect, notify and publish (repeats while matches are on)
+      - name: Collect and publish (red if nothing trustworthy was published)
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
-          LIVE_URL: ${{ vars.LIVE_URL }}
+          LIVE_URL: ${{ vars.LIVE_URL || 'https://fefl-live.impthealien2.workers.dev' }}
           PUBLISH_KEY: ${{ secrets.PUBLISH_KEY }}
-          ONESIGNAL_APP_ID: ${{ secrets.ONESIGNAL_APP_ID }}
-          ONESIGNAL_API_KEY: ${{ secrets.ONESIGNAL_API_KEY }}
-          SITE_URL: https://impalien.github.io/FEFL-Imp-Graphing1/
-        run: |
-          mkdir -p snap-out
-          git fetch -q --depth 1 origin data-publish || true
-          git show FETCH_HEAD:snap.json > snap-out/snap.json 2>/dev/null || rm -f snap-out/snap.json
-          # The LAST PUBLISHED export is the baseline the integrity check compares against (nothing may vanish, numbers only go one way, scores stay with their club).
-          if git show FETCH_HEAD:fefl-stats.json > snap-out/prev-stats.json 2>/dev/null && [ -s snap-out/prev-stats.json ]; then cp snap-out/prev-stats.json data/fefl-stats.json; fi
-          end=$(( $(date +%s) + 3000 ))
-          while true; do
-            (cd fefl-collector && OUT_FILE=../data/fefl-stats.json npx tsx src/run.ts --force) || echo "::warning::collect failed"
-            # notifications come from ONE place only: the live loop. Here the export is also handed to the Worker.
-            [ -n "$LIVE_URL" ] && curl -sf -m 30 -X PUT "${LIVE_URL%/}/publish?kind=stats" -H "x-key: $PUBLISH_KEY" --data-binary @data/fefl-stats.json >/dev/null || true
-            d=$(mktemp -d); cp data/fefl-stats.json "$d/"; cp snap-out/snap.json "$d/" 2>/dev/null || true
-            ( cd "$d" && git init -q -b data-publish && git config user.name fefl-collector && git config user.email actions@users.noreply.github.com && git add -A && git commit -qm stats && git push -q -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" data-publish ) || echo "::warning::publish failed"
-            [ "$(cat snap-out/live 2>/dev/null)" = 1 ] && [ $(date +%s) -lt $end ] || break
-            sleep 30
-          done
+          GH_PUSH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash fefl-collector/collect.sh
 
-      # 3) Backup copy inside the repo (this is what rebuilds the site), at most every 6 hours.
+      # Backup copy inside the repo (this is what rebuilds the site), at most every 6 hours.
       - name: Backup copy in the repo (at most every 6 hours)
         if: always()
         run: |
+          [ -s snap-out/new-stats.json ] || exit 0   # only a freshly verified export is ever backed up
           last=$(git log -1 --format=%ct -- data/fefl-stats.json 2>/dev/null || echo 0)
           if [ $(( $(date +%s) - last )) -gt 21600 ]; then
             git config user.name "fefl-collector"; git config user.email "actions@users.noreply.github.com"
