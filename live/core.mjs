@@ -51,24 +51,37 @@ export function evKey(gid, e, nth) { return [gid, e.type, e.playerId, e.minute, 
 const evType = e => { const t = String(e.type || '').toLowerCase().replace(/[^a-z]/g, ''); if (/owngoal/.test(t)) return 'og'; if (/^penalty$|penaltygoal|penaltyscored|^goal$|scored/.test(t)) return 'g'; if (/second|2nd|yellowred/.test(t)) return 'rc'; if (/red/.test(t)) return 'rc'; if (/yellow/.test(t)) return 'yc'; if (/pen.*sav|savedpen/.test(t)) return 'pen'; if (/goal/.test(t)) return 'g'; return ''; };
 export { evType };
 
-/** Points explained by a stat change (the wording the owner already approved: "+2 interception"). */
-const IDX = { kp: 3, sot: 4, cl: 6, bl: 7, tk: 8, int: 9, sv: 10 }, NAME = { kp: 'key pass', sot: 'shot on target', int: 'interception', tk: 'tackle', cl: 'clearance', bl: 'block', sv: 'save' };
-const RULE = { MID: { int: 2, sot: 1 }, FWD: { sot: 1 } }, STEP = { MID: ['kp'], FWD: ['kp'], DEF: ['tk', 'cl', 'bl'], GK: ['sv'] };
-const plural = (k, n) => n === 1 ? `1 ${NAME[k]}` : k === 'sot' ? `${n} shots on target` : `${n} ${NAME[k]}s`;
-const fmt = (pts, k, n) => n === 1 ? `+${pts} ${NAME[k]}` : `+${pts} from ${plural(k, n)}`;
-export function why(pos, a, b, d) {
-  const dl = k => (b[IDX[k]] ?? 0) - (a[IDX[k]] ?? b[IDX[k]] ?? 0), o = []; let rest = d;
-  for (const k of Object.keys(RULE[pos] || {})) { const n = dl(k); if (n > 0 && rest > 0) { const pts = Math.min(rest, n * RULE[pos][k]); o.push(fmt(pts, k, n)); rest -= pts; } }
-  const moved = (STEP[pos] || []).filter(k => dl(k) > 0);
-  if (rest > 0 && moved.length === 1) o.push(fmt(rest, moved[0], dl(moved[0])));
-  else if (rest > 0 && moved.length > 1) o.push(`+${rest} from ${moved.map(k => NAME[k] + 's').join(' and ')}`);
-  return o.join(', ');
+/** What earned the points. Counts come from the scoring rules [actions, points], never from running totals. */
+const IDX = { kp: 3, sot: 4, cl: 6, bl: 7, tk: 8, int: 9, sv: 10 };
+const PAY = { GK: { sv: [3, 2] }, DEF: { tk: [2, 1], cl: [4, 1], bl: [2, 1] }, MID: { int: [1, 2], sot: [1, 1], kp: [2, 1] }, FWD: { sot: [1, 1], kp: [2, 1] } };
+const SAY = { kp: ['key pass', 'key passes'], sot: ['shot on target', 'shots on target'], int: ['interception', 'interceptions'], tk: ['tackle', 'tackles'], cl: ['clearance', 'clearances'], bl: ['block', 'blocks'], sv: ['save', 'saves'] };
+const label = (k, n) => n === 1 ? SAY[k][0] : `${n} ${SAY[k][1]}`;
+/** a = line last announced, b = line now, d = points change, ko = line at kick-off (if known). Returns '' rather than guess. */
+export function why(pos, a, b, d, ko) {
+  const R = PAY[pos] || {}, got = [];
+  for (const k in R) {
+    const i = IDX[k], [per, pts] = R[k], now = b[i] ?? 0, was = a[i] ?? now;
+    if (ko) { const s = ko[i] ?? 0, n = Math.floor(Math.max(0, now - s) / per) - Math.floor(Math.max(0, was - s) / per); if (n > 0) got.push([k, n * per, n * pts]); }
+    else if (now > was) got.push([k, now - was, 0]);
+  }
+  if (!ko) {
+    if (got.length !== 1) return '';
+    const [k, moved] = got[0], [per, pts] = R[k], n = d / pts * per;
+    return Number.isInteger(d / pts) && moved >= n ? label(k, n) : '';
+  }
+  const out = got.map(([k, n]) => label(k, n)); let rest = d - got.reduce((t, g) => t + g[2], 0);
+  const up = i => (b[i] ?? 0) > (a[i] ?? b[i] ?? 0);
+  if (up(0) && rest >= 1) { out.push('appearance'); rest -= 1; }
+  if (up(5) && rest >= 5) { out.push('clean sheet'); rest -= 5; }
+  if (rest === 1 && !up(0)) { out.push('60 minutes played'); rest = 0; }
+  return rest === 0 ? out.join(', ') : '';
 }
+export const clubName = s => { const n = String((s && (s.name || s.shortName)) || '').replace(/\s+A?FC$/i, '').replace(/ (Town|Athletic)$/, ''); return /orient/i.test(n) ? 'Leyton Orient' : n; };
 
 export function step(S, input, now, opt = {}) {
   const { rounds, players, squads } = input;
   const out = { events: [], bells: [], notes: [], changed: false };
-  const C = {}; for (const s of squads || []) C[s.id] = s.shortName || s.name || String(s.id);
+  const C = {}; for (const s of squads || []) C[s.id] = clubName(s) || String(s.id);
   const { hot, phase, playing } = hotGames(rounds, S, now);
   out.phase = phase; out.playing = playing; out.hot = hot.length; out.hotGames = hot.map(h => h.g);
   const gw = playing != null ? playing : S.gw;
@@ -111,6 +124,7 @@ export function step(S, input, now, opt = {}) {
     let eh = 0, ea = 0; for (const e of g.events || []) { const t = evType(e); if (t === 'g' || t === 'og') { if (String(e.side).toLowerCase().startsWith('h')) eh++; else ea++; } }
     if (playingNow && nh != null && na != null) { /* official score, cross-checked below */ }
     if (nh == null && (g.events || []).length) { nh = eh; na = ea; }   // score missing but events there
+    gs.eh = eh; gs.ea = ea;
     let scoreChanged = false, corrected = false; const before = [gs.hs, gs.as];
     if (nh != null && na != null) {
       if (gs.hs == null) { gs.hs = nh; gs.as = na; scoreChanged = gs.init && (nh + na) > 0; }
@@ -131,13 +145,8 @@ export function step(S, input, now, opt = {}) {
     gameInfo[gid] = { h, gs, fresh, announce, scoreChanged, corrected, before, justFin: h.fin && !wasFin && announce };
   }
 
-  // ---- 3. titles (match + score + which game of a double gameweek)
-  const gamesOfClub = {}; for (const r of rounds) if (r.roundNumber === gw) for (const g of r.games || []) { if (DEAD.test(g.status || '')) continue; (gamesOfClub[g.homeId] ||= []).push(g); (gamesOfClub[g.awayId] ||= []).push(g); }
-  const title = gid => {
-    const gs = S.games[gid]; if (!gs) return 'FEFL Graphing';
-    let tag = ''; for (const c of [gs.h, gs.a]) { const L = (gamesOfClub[c] || []).slice().sort((x, y) => koOf(x) - koOf(y)), i = L.findIndex(g => String(g.id) === String(gid)); if (L.length > 1 && i >= 0) { tag = ` · ${C[c] || ''} game ${i + 1} of ${L.length}`; break; } }
-    return `${C[gs.h] || 'Home'} ${gs.hs ?? 0} - ${gs.as ?? 0} ${C[gs.a] || 'Away'}${tag}`;
-  };
+  // ---- 3. the score line. Events can land a moment before the official score, so take the higher.
+  const title = gid => { const gs = S.games[gid]; return gs ? `${C[gs.h] || 'Home'} ${Math.max(gs.hs ?? 0, gs.eh || 0)}-${Math.max(gs.as ?? 0, gs.ea || 0)} ${C[gs.a] || 'Away'}` : 'FEFL Graphing'; };
   out.title = title;
   const nameOf = id => (who[id] && who[id].n) || (S.names && S.names[id]) || 'Player';
   const conceded = new Set();
@@ -163,45 +172,38 @@ export function step(S, input, now, opt = {}) {
     for (const f of goals) {
       const e = f.e, t = evType(e), scoring = String(e.side).toLowerCase().startsWith('h') ? gs.h : gs.a, against = scoring === gs.h ? gs.a : gs.h;
       conceded.add(against);
-      const min = e.minute != null ? ` ${e.minute}'` : '';
-      if (t === 'og') { pend.push({ key: 'ev|' + f.k, type: 'og', gid, pid: e.playerId, text: `⚽ Own goal${min}: ${nameOf(e.playerId)}`, born: now, scorer: e.playerId }); continue; }
+      if (t === 'og') { pend.push({ key: 'ev|' + f.k, type: 'og', gid, pid: e.playerId, head: `${nameOf(e.playerId)} own goal`, text: title(gid), born: now }); continue; }
       const a = e.assistPlayerId;
-      pend.push({ key: 'ev|' + f.k, type: 'gl', gid, pid: e.playerId, extra: a ? [a] : [], assist: a || 0, text: `⚽ Goal${min}: ${nameOf(e.playerId)}${a ? ` (assist ${nameOf(a)})` : ''}`, born: now, g0: cur[e.playerId] ? cur[e.playerId][1] : null });
-      if (a) pend.push({ key: 'as|' + f.k, type: 'as', gid, pid: a, extra: [e.playerId], text: `🅰️ Assist${min}: ${nameOf(a)} (goal by ${nameOf(e.playerId)})`, born: now, a0: cur[a] ? cur[a][2] : null });
+      pend.push({ key: 'ev|' + f.k, type: 'gl', gid, pid: e.playerId, extra: a ? [a] : [], head: `${nameOf(e.playerId)} has scored`, text: title(gid), born: now });
+      if (a) pend.push({ key: 'as|' + f.k, type: 'as', gid, pid: a, extra: [e.playerId], head: `${nameOf(a)} has an assist`, text: title(gid), born: now });
     }
     for (const f of fresh) {
-      const t = evType(f.e), min = f.e.minute != null ? ` ${f.e.minute}'` : '';
-      if (t === 'rc') pend.push({ key: 'ev|' + f.k, type: 'rc', gid, pid: f.e.playerId, text: `🟥 Red card${min}: ${nameOf(f.e.playerId)}`, born: now });
-      else if (t === 'yc') pend.push({ key: 'ev|' + f.k, type: 'yc', gid, pid: f.e.playerId, text: `🟨 Yellow card${min}: ${nameOf(f.e.playerId)}`, born: now });
-      else if (t === 'pen') pend.push({ key: 'ev|' + f.k, type: 'pen', gid, pid: f.e.playerId, text: `🧤 Penalty saved${min}: ${nameOf(f.e.playerId)}`, born: now });
+      const t = evType(f.e), what = { rc: 'red card', yc: 'yellow card', pen: 'saved a penalty' }[t];
+      if (what) pend.push({ key: 'ev|' + f.k, type: t, gid, pid: f.e.playerId, head: `${nameOf(f.e.playerId)} ${what}`, text: title(gid), born: now });
     }
     // bells for the match: one message per score change (and one for full time)
     const gi = gameInfo[gid];
-    if (gi.corrected) out.bells.push({ key: `sc|${gid}|${gs.hs}-${gs.as}|corr`, gid, text: '🚫 Score corrected' });
+    const bell = (key, head, goal) => out.bells.push({ key, gid, head, text: title(gid), goal });
+    if (gi.corrected) bell(`sc|${gid}|${gs.hs}-${gs.as}|corr`, 'Score corrected');
     else if (gi.scoreChanged) {
-      const gl = goals.length ? goals[goals.length - 1].e : null; let text;
-      if (gl) { const t = evType(gl), min = gl.minute != null ? ` ${gl.minute}'` : '', scoring = String(gl.side).toLowerCase().startsWith('h') ? gs.h : gs.a; text = t === 'og' ? `⚽ Goal for ${C[scoring] || 'the team'}${min} (own goal, ${nameOf(gl.playerId)})` : `⚽ Goal for ${C[scoring] || 'the team'}${min}: ${nameOf(gl.playerId)}${gl.assistPlayerId ? ` (assist ${nameOf(gl.assistPlayerId)})` : ''}`; }
-      else { const scoring = gs.hs > (gi.before[0] ?? 0) ? gs.h : gs.a; text = `⚽ Goal for ${C[scoring] || 'the team'}`; }
-      out.bells.push({ key: `sc|${gid}|${gs.hs}-${gs.as}`, gid, text });
+      const gl = goals.length ? goals[goals.length - 1].e : null, scoring = gs.hs > (gi.before[0] ?? 0) ? gs.h : gs.a;
+      bell(`sc|${gid}|${gs.hs}-${gs.as}`, gl ? `${nameOf(gl.playerId)} ${evType(gl) === 'og' ? 'own goal' : 'has scored'}` : `${C[scoring] || 'Team'} have scored`, true);
     }
-    if (gi.justFin) out.bells.push({ key: `ft|${gid}`, gid, text: `🏁 Full time: ${C[gs.h] || 'Home'} ${gs.hs ?? 0} - ${gs.as ?? 0} ${C[gs.a] || 'Away'}` });
+    if (gi.justFin) bell(`ft|${gid}`, 'Full time');
   }
 
-  // ---- 5. resolve pending messages: add "+N pts" when the points have landed, or after HOLD_MS send without
-  const ready = [], stillPend = [];
+  // ---- 5. send at once; points that belong to a goal, assist or card are absorbed so they are not announced twice
+  const ready = [];
   const ptsSince = id => { const c = cur[id], sn = S.sn[id] || S.players[id]; if (!c) return 0; const b = S.rpn[id] != null ? S.rpn[id] : ((sn || [])[12] ?? 0); return Math.round(((c[12] ?? 0) - b) * 10) / 10; };
+  const absorb = id => { S.rpn[id] = cur[id][12] ?? 0; S.sn[id] = cur[id].slice(); delete S.ahead[id]; };
   for (const m of S.pend) {
     if (S.sent[m.key]) continue;
-    const c = cur[m.pid], sn = S.sn[m.pid] || S.players[m.pid] || null, needsPts = m.type === 'gl' || m.type === 'as';
-    const landed = !!(c && sn && (m.type === 'gl' ? c[1] > sn[1] : m.type === 'as' ? c[2] > sn[2] : false));
-    const waited = now - m.born >= (opt.holdMs ?? HOLD_MS);
-    if (needsPts && !landed && !waited) { stillPend.push(m); continue; }
-    if (needsPts && landed) { const d = ptsSince(m.pid); m.text += `\n${d > 0 ? '+' : ''}${d} pts · ${c[12] ?? 0} this gameweek`; S.rpn[m.pid] = c[12] ?? 0; S.sn[m.pid] = c.slice(); delete S.ahead[m.pid]; }
-    else if (needsPts) S.late[m.pid] = { t: now, k: m.type };            // the points have not landed: send now, absorb them when they do (never a second message for the same goal)
-    else if (c) { const d = ptsSince(m.pid); if (d) { m.text += `\n${d > 0 ? '+' : ''}${d} pts · ${c[12] ?? 0} this gameweek`; S.rpn[m.pid] = c[12] ?? 0; S.sn[m.pid] = c.slice(); } }
+    const c = cur[m.pid], sn = S.sn[m.pid] || S.players[m.pid];
+    if (m.type === 'gl' || m.type === 'as') { const i = m.type === 'gl' ? 1 : 2; if (c && sn && c[i] > sn[i]) absorb(m.pid); else S.late[m.pid] = { t: now, k: m.type }; }
+    else if (c) { const d = ptsSince(m.pid); if (d && (m.type === 'pen' || d === { yc: -1, rc: -3 }[m.type])) absorb(m.pid); }
     ready.push(m);
   }
-  S.pend = stillPend;
+  S.pend = [];
 
   // ---- 6. plain points changes (a key pass, an interception, a clean sheet, minutes...) for players that are not part of a goal/assist message
   const waiting = new Set(S.pend.map(m => String(m.pid)));
@@ -217,15 +219,16 @@ export function step(S, input, now, opt = {}) {
     }
     if (!d) continue;
     const pos = /^g/i.test(w.pos) ? 'GK' : /^d/i.test(w.pos) ? 'DEF' : /^m/i.test(w.pos) ? 'MID' : 'FWD';
-    let text, type = 'pt';
-    if (d < 0 && conceded.has(w.c) && (pos === 'GK' || pos === 'DEF')) { text = `🥅 Goal conceded: ${w.n}\n${d} pts · ${rpNow} this gameweek`; type = 'gc'; }
-    else if (d < 0) text = `➖ ${w.n}: ${d} pts (correction)\n${rpNow} pts this gameweek`;
-    let quiet = false, qwhy = '';
-    if (d < 0 && type === 'pt') { /* correction text above */ }
-    else if (type === 'pt') { const y0 = why(pos, base, c, d); qwhy = y0 ? '' : (c[0] > (base[0] ?? c[0]) ? 'for appearing' : c[5] > (base[5] ?? c[5]) ? '' : 'for playing on'); quiet = !y0 && !goalUp && !assUp && !!qwhy;   // minutes points land for the whole XI at once: grouped into one message per device
-      const y = y0 || (goalUp ? `+${d} for a goal` : assUp ? `+${d} for an assist` : c[0] > (base[0] ?? c[0]) ? `+${d} for appearing` : c[5] > (base[5] ?? c[5]) ? `+${d} clean sheet` : `+${d} pts`); text = `➕ ${w.n}: ${y}\n${rpNow} pts this gameweek`; }
-    const gid = Object.keys(gameInfo).find(k => gameInfo[k].gs.h === w.c || gameInfo[k].gs.a === w.c);
-    ready.push({ key: `pt|${id}|${S.rpn[id] ?? 0}>${rpNow}|${c[11]}`, type, gid, pid: +id, text, born: now, ...(quiet ? { quiet: { n: w.n, d, why: qwhy } } : {}) });
+    const n = Math.abs(d), head = `${w.n} ${d > 0 ? '+' : '−'}${n} point${n === 1 ? '' : 's'}`;
+    const gid = Object.keys(gameInfo).filter(k => (gameInfo[k].gs.h === w.c || gameInfo[k].gs.a === w.c) && gameInfo[k].gs.ko <= now + 2 * MIN).sort((x, y) => gameInfo[y].gs.ko - gameInfo[x].gs.ko)[0];
+    let type = 'pt', y = '', quiet = null;
+    if (d < 0) { if (conceded.has(w.c) && (pos === 'GK' || pos === 'DEF')) { y = 'goal conceded'; type = 'gc'; } }
+    else {
+      y = goalUp ? 'goal' : assUp ? 'assist' : why(pos, base, c, d, gid && S.base[gid] ? S.base[gid][id] : null);
+      if (y === 'appearance' || y === '60 minutes played' || (!y && d === 1)) quiet = { n: w.n, d, why: y };   // whole-team minute points become one message
+    }
+    const text = y ? y[0].toUpperCase() + y.slice(1) : 'Points update';
+    ready.push({ key: `pt|${id}|${S.rpn[id] ?? 0}>${rpNow}|${c[11]}`, type, gid, pid: +id, head, text, born: now, ...(quiet ? { quiet } : {}) });
     S.rpn[id] = rpNow; S.sn[id] = c.slice(); delete S.ahead[id];
   }
 
