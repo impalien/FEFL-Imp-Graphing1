@@ -6,7 +6,7 @@
 // every push has a deterministic idempotency key so even two loops running at once cannot send the same message twice.
 import fs from 'node:fs';
 import crypto from 'node:crypto';
-import { step, emptyState, nextKickoff, evType, HOLD_MS } from './core.mjs';
+import { step, emptyState, nextKickoff, evType, clubName, HOLD_MS } from './core.mjs';
 import { fetchBoards, mapGames, observe, raceSummary, espnFetch, subsOff, norm } from './espn.mjs';
 
 const STAT_KEYS_SHORT = ['ap', 'g', 'a', 'kp', 'sot', 'cs', 'cl', 'bl', 'tk', 'int', 'sv'];
@@ -118,7 +118,7 @@ const ST = { sent: 0, none: 0, fail: 0 };
 const uuidOf = s => { const h = crypto.createHash('sha1').update(s).digest('hex'); return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`; };
 async function osPost(b) {
   if (DRY) return { id: 'dry-run' };
-  const body = JSON.stringify({ app_id: E.ONESIGNAL_APP_ID, target_channel: 'push', url: SITE, ...b });
+  const body = JSON.stringify({ app_id: E.ONESIGNAL_APP_ID, target_channel: 'push', url: SITE + '?go=team', ...b });
   for (let a = 0; a < 2; a++) {
     const r = await http(OS_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: AUTH + E.ONESIGNAL_API_KEY }, body }, 3);
     const t = await r.text(); let j = {}; try { j = JSON.parse(t); } catch { /* not json */ }
@@ -210,10 +210,10 @@ async function tick() {
   out.bells = out.bells.filter(b => !S.sent[b.key]);   // a score the early ESPN bell already announced is not announced twice
   // jobs for the outbox: goals/cards/points to the people who own the player, bells to the people following the match
   const told = new Map();
-  for (const e of out.events) S.outbox.push({ key: e.key, type: e.type, pid: e.pid, gid: e.gid, extra: e.extra || [], text: e.text, head: out.title(e.gid), born: now, tries: 0, ...(e.quiet ? { quiet: e.quiet } : {}) });
-  for (const b of out.bells) { S.outbox.push({ key: b.key, bell: true, gid: b.gid, text: b.text, head: out.title(b.gid), born: now, tries: 0 }); S.sent[b.key] = now; }
+  for (const e of out.events) S.outbox.push({ key: e.key, type: e.type, pid: e.pid, gid: e.gid, extra: e.extra || [], text: e.text, head: e.head, born: now, tries: 0, ...(e.quiet ? { quiet: e.quiet } : {}) });
+  for (const b of out.bells) { S.outbox.push({ key: b.key, bell: true, gid: b.gid, text: b.text, head: b.head, goal: b.goal, born: now, tries: 0 }); S.sent[b.key] = now; }
   for (const b of early) { S.outbox.push({ ...b, bell: true, born: now, tries: 0 }); S.sent[b.key] = now; }
-  if (out.events.length || out.bells.length) say(`${out.events.length} message(s), ${out.bells.length} bell(s): ` + [...out.events.map(e => e.text), ...out.bells.map(b => b.text)].slice(0, 4).join(' | ').replace(/\n/g, ' / '));
+  if (out.events.length || out.bells.length) say(`${out.events.length} message(s), ${out.bells.length} bell(s): ` + [...out.events, ...out.bells].map(m => `${m.head} · ${m.text}`).slice(0, 4).join(' | '));
   await drainOutbox();
   // publish the patch
   const sig = out.sig, changed = sig !== lastSig;
@@ -241,8 +241,8 @@ async function espnCheck(out, now) {
     const gs = S.games[gid]; if (!gs) continue;
     const e = map[gid], v = observe(ES, gid, e, [gs.hs ?? 0, gs.as ?? 0], now);
     if (v && v.early && ESPN_LEAD) {
-      const [eh, ea] = v.early, scoring = eh > (gs.hs ?? 0) ? gs.h : gs.a, nm = id => (byId[id] && (byId[id].shortName || byId[id].name)) || '';
-      early.push({ key: `sc|${gid}|${eh}-${ea}`, gid, text: `⚽ Goal for ${nm(scoring)}${e.clock ? ' ' + e.clock : ''}`, head: `${nm(gs.h)} ${eh} - ${ea} ${nm(gs.a)}` });
+      const [eh, ea] = v.early, scoring = eh > (gs.hs ?? 0) ? gs.h : gs.a, nm = id => clubName(byId[id]);
+      early.push({ key: `sc|${gid}|${eh}-${ea}`, gid, goal: true, head: `${nm(scoring)} have scored`, text: `${nm(gs.h)} ${eh}-${ea} ${nm(gs.a)}` });
       say(`ESPN saw ${eh}-${ea} in game ${gid} before Fantasy EFL: early bell`);
     }
   }
@@ -260,7 +260,7 @@ async function drainOutbox() {
   const told = new Set(); for (const j of S.outbox) if (!j.bell && j.type === 'gl') for (const id of targetsFor(subs, j)) told.add(id + '|' + j.gid);
   const jobs = [], quiet = new Map();   // quiet = minutes points for a whole team at once: ONE message per device instead of eleven
   for (const j of S.outbox) {
-    const ids = j.bell ? subs.filter(s => s.bm.has(String(j.gid)) && !(/^⚽/.test(j.text) && told.has(s.id + '|' + j.gid))).map(s => s.id) : targetsFor(subs, j);
+    const ids = j.bell ? subs.filter(s => s.bm.has(String(j.gid)) && !(j.goal && told.has(s.id + '|' + j.gid))).map(s => s.id) : targetsFor(subs, j);
     if (!ids.length) { if (!REG.err) continue; if (now - j.born < 10 * 60e3) keep.push(j); continue; }   // nobody to tell (or the alert list was unreadable: try again)
     if (j.quiet) { for (const id of ids) { if (!quiet.has(id)) quiet.set(id, []); quiet.get(id).push(j); } continue; }
     jobs.push({ j, ids });
@@ -269,8 +269,9 @@ async function drainOutbox() {
   for (const [dev, list] of quiet) {
     if (list.length === 1) { const k = list[0].key; if (!groups.has(k)) groups.set(k, { j: list[0], ids: [] }); groups.get(k).ids.push(dev); continue; }
     const sorted = list.slice().sort((a, b) => a.key < b.key ? -1 : 1), sig = sorted.map(x => x.key).join('~');
-    if (!groups.has(sig)) { const w = sorted[0].quiet.why || 'for playing on', ds = [...new Set(sorted.map(x => x.quiet.d))];
-      groups.set(sig, { j: { key: 'grp|' + crypto.createHash('sha1').update(sig).digest('hex'), type: 'pt', text: `➕ ${ds.length === 1 ? (ds[0] > 0 ? '+' : '') + ds[0] : 'Points'} ${w}: ${sorted.slice(0, 6).map(x => x.quiet.n).join(', ')}${sorted.length > 6 ? ` and ${sorted.length - 6} more` : ''}`, head: 'FEFL Graphing', born: Math.min(...sorted.map(x => x.born)), tries: 0 }, ids: [] }); }
+    if (!groups.has(sig)) { const w = sorted[0].quiet.why, ds = [...new Set(sorted.map(x => x.quiet.d))];
+      const pts = ds.length === 1 ? `+${ds[0]} point${ds[0] === 1 ? '' : 's'}` : 'Points';
+      groups.set(sig, { j: { key: 'grp|' + crypto.createHash('sha1').update(sig).digest('hex'), type: 'pt', head: `${pts} · ${w === 'appearance' ? 'appearance' : w ? '60 minutes' : 'each'}`, text: `${sorted.slice(0, 4).map(x => x.quiet.n).join(', ')}${sorted.length > 4 ? ` +${sorted.length - 4} more` : ''}`, born: Math.min(...sorted.map(x => x.born)), tries: 0 }, ids: [] }); }
     groups.get(sig).ids.push(dev);
   }
   for (const g of groups.values()) jobs.push(g);
