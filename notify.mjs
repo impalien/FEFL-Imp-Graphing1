@@ -59,8 +59,10 @@ async function post(b) {
 }
 async function pool(items, n, fn) { let i = 0; await Promise.all(Array.from({ length: n }, async () => { while (i < items.length) await fn(items[i++]); })); }
 const HEAD = { en: 'FEFL Graphing' };
+const badge=s=>SITE+'badge-'+(/yellow|red card|booked/i.test(s)?'card':/clean sheet|conce|save|block|clearance|tackle|intercept/i.test(s)?'shield':/assist|key pass/i.test(s)?'assist':/scored|goal/i.test(s)?'goal':/minute|appearance/i.test(s)?'clock':'fefl')+'.png';
+
 async function sendTo(ids, msg, head) {   // one request can name up to 2000 devices; ttl stops a message turning up hours late on a phone that was off
-  for (let i = 0; i < ids.length; i += 2000) await post({ include_subscription_ids: ids.slice(i, i + 2000), headings: head ? { en: head } : HEAD, chrome_web_icon: SITE + 'icon-192.png', firefox_icon: SITE + 'icon-192.png', contents: { en: msg }, ttl: 1800, priority: 10, idempotency_key: crypto.randomUUID() });
+  for (let i = 0; i < ids.length; i += 2000) await post({ include_subscription_ids: ids.slice(i, i + 2000), headings: head ? { en: head } : HEAD, chrome_web_badge: badge((head || '') + ' ' + msg), chrome_web_icon: SITE + 'icon-192.png', firefox_icon: SITE + 'icon-192.png', contents: { en: msg }, ttl: 1800, priority: 10, idempotency_key: crypto.randomUUID() });
 }
 
 // ---------- who gets what: the alert list each device saved in Firestore ----------
