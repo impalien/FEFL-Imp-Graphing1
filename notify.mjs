@@ -168,7 +168,8 @@ const title = m => {   // every message: the match and the score, plus which gam
   let tag = ''; for (const c of [h, a]) { const L = dg(c), i = L.findIndex(g => String(g[0]) === String(m)); if (L.length > 1 && i >= 0) { tag = ` · ${C[c]} game ${i + 1} of ${L.length}`; break; } }
   return `${C[h] || 'Home'} ${hs} - ${as} ${C[a] || 'Away'}${tag}`;
 };
-const ev = [];
+const ev = [], q = {}, WAIT = 4 * 6e4;
+body.q = q;
 if (!rebase) {
   const IDX = { kp: 7, sot: 8, int: 9, tk: 10, cl: 11, bl: 12, sv: 13 }, NAME = { kp: 'key pass', sot: 'shot on target', int: 'interception', tk: 'tackle', cl: 'clearance', bl: 'block', sv: 'save' };
   const RULE = { MID: { int: 2, sot: 1 }, FWD: { sot: 1 } }, STEP = { MID: ['kp'], FWD: ['kp'], DEF: ['tk', 'cl', 'bl'], GK: ['sv'] };
@@ -178,7 +179,11 @@ if (!rebase) {
     const dl = k => (b[IDX[k]] ?? 0) - (a[IDX[k]] ?? b[IDX[k]] ?? 0);
     const o = []; let rest = d;
     for (const k of Object.keys(RULE[pos] || {})) { const n = dl(k); if (n > 0 && rest > 0) { const pts = Math.min(rest, n * RULE[pos][k]); o.push(fmt(pts, k, n)); rest -= pts; } }
-    const moved = (STEP[pos] || []).filter(k => dl(k) > 0);
+    // name only the stat that actually reached its next point in this match (2 tackles, 4 clearances, 2 blocks)
+    const L = D.gm && D.gm[curMatch(p.c)] && D.gm[curMatch(p.c)][p.id];
+    const LI = { kp: 3, cl: 6, bl: 7, tk: 8, sv: 10 }, EVERY = { kp: 2, tk: 2, bl: 2, cl: 4, sv: 3 };
+    const earned = k => { const n = L ? +L[LI[k]] : NaN, x = dl(k); return !(n >= x) || Math.floor(n / EVERY[k]) > Math.floor((n - x) / EVERY[k]); };
+    const moved = (STEP[pos] || []).filter(k => dl(k) > 0 && earned(k));
     if (rest > 0 && moved.length === 1) o.push(fmt(rest, moved[0], dl(moved[0])));
     else if (rest > 0 && moved.length > 1) o.push(`+${rest} from ${moved.map(k => NAME[k] + 's').join(' and ')}`);
     return o.join(', ');
@@ -203,8 +208,17 @@ if (!rebase) {
     else if (up(id, 3)) push(`🟨 Yellow card: ${sn(p)}${tail(id)}`, 'yc', id);
     else if (up(id, 5)) push(`🧤 Penalty saved: ${sn(p)}${tail(id)}`, 'pen', id);
     else if (let_in && d < 0 && /^(GK|DEF)/i.test(p.p || '')) push(`🥅 Goal conceded: ${sn(p)}${tail(id)}`, 'gc', id);
-    else if (d > 0) push(`➕ ${sn(p)}: ${why(p, prev.p[id], cur[id], d) || (up(id, 15) ? `+${d} for appearing` : up(id, 2) ? `+${d} clean sheet` : `+${d} pts`)}\n${cur[id][14]} pts this gameweek`, 'pt', id);
-    else if (d < 0) push(`➖ ${sn(p)}: ${d} pts (correction)\n${cur[id][14]} pts this gameweek`, 'pt', id);
+    else {
+      // Fantasy EFL can update a player's points and his stats on different reads, so compare with the last thing we explained
+      const k = prev.q && prev.q[id], w = (sameGw && k && k.m === m && k) || { v: prev.p[id], t: now, m }, o = w.v, c = cur[id];
+      const got = Math.round((c[6] - o[6]) * 10) / 10;
+      if (got > 0) {
+        const r = why(p, o, c, got) || (c[15] > o[15] ? `+${got} for appearing` : c[2] > o[2] ? `+${got} clean sheet` : '');
+        if (r || now - w.t >= WAIT) push(`➕ ${sn(p)}: ${r || `+${got} pts`}\n${c[14]} pts this gameweek`, 'pt', id);
+        else q[id] = w;                                              // points are in, the reason isn't yet
+      } else if (got < 0) push(`➖ ${sn(p)}: ${got} pts (correction)\n${c[14]} pts this gameweek`, 'pt', id);
+      else if ([7, 8, 9, 10, 11, 12, 13].some(i => c[i] > o[i])) q[id] = w;   // stat is in, points aren't yet
+    }
   }
 }
 if (ev.length > 250) { say(`${ev.length} changes at once looks like a rescore: not sent`); ev.length = 0; }
