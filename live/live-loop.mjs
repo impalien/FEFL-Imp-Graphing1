@@ -126,13 +126,14 @@ async function osPost(b) {
     j._status = r.status; j._text = t.slice(0, 220); return j;
   }
 }
+const badge=s=>SITE+'badge-'+(/yellow|red card|booked/i.test(s)?'card':/clean sheet|conce|save|block|clearance|tackle|intercept/i.test(s)?'shield':/assist|key pass/i.test(s)?'assist':/scored|goal/i.test(s)?'goal':/minute|appearance/i.test(s)?'clock':'fefl')+'.png';
 /** Sends one job to its devices. Returns { n: devices, ok: accepted requests, err }. */
 async function sendJob(job, ids) {
   let ok = 0, bad = 0, err = '';
   for (let i = 0; i < ids.length; i += 2000) {
     const chunk = ids.slice(i, i + 2000);
     try {
-      const j = await osPost({ include_subscription_ids: chunk, headings: { en: job.head || 'FEFL Graphing' }, contents: { en: job.text }, chrome_web_icon: SITE + 'icon-192.png', firefox_icon: SITE + 'icon-192.png', ttl: 900, priority: 10, idempotency_key: uuidOf(job.key + '|' + chunk.join(',')) });
+      const j = await osPost({ include_subscription_ids: chunk, headings: { en: job.head || 'FEFL Graphing' }, contents: { en: job.text }, chrome_web_badge: badge((job.head || '') + ' ' + job.text), chrome_web_icon: SITE + 'icon-192.png', firefox_icon: SITE + 'icon-192.png', ttl: 900, priority: 10, idempotency_key: uuidOf(job.key + '|' + chunk.join(',')) });
       if (j.id) { ok++; ST.sent++; }
       else if (j._status >= 200 && j._status < 300 || /subscri|recipient|no.{0,10}target/i.test(j._text || '')) { ST.none++; err = 'not delivered: ' + (j._text || ''); }
       else { bad++; ST.fail++; err = `HTTP ${j._status} ${j._text}`; }
