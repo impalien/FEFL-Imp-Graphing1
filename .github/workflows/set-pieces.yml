@@ -1,0 +1,23 @@
+name: Set-piece takers
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "50 6 * * *"
+permissions:
+  contents: write
+jobs:
+  tags:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use the newest published stats
+        run: |
+          git fetch -q --depth 1 origin data-publish && git show FETCH_HEAD:fefl-stats.json > /tmp/s.json && cp /tmp/s.json data/fefl-stats.json || true
+      - run: python3 scripts/set_pieces.py
+      - name: Save
+        run: |
+          git checkout -q -- data/fefl-stats.json
+          git config user.name set-pieces; git config user.email actions@users.noreply.github.com
+          git add data/set-pieces.json
+          git diff --cached --quiet || { git commit -qm "set-piece takers" && git pull -q --rebase && git push -q; }
