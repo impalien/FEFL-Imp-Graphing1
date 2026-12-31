@@ -14,6 +14,7 @@ import { buildStatsExport } from './export.ts';
 import { reconcile, sourceProblem } from './integrity.ts';
 import { acquireLock, holders, LOCK_KEY, OLD_LOCK_KEY } from './database/lock.ts';
 import * as db from './store.ts';
+import { seedIfEmpty } from './seed.ts';
 
 const force = process.argv.includes('--force');
 const OUT = process.env.OUT_FILE ?? 'data/fefl-stats.json';
@@ -21,6 +22,8 @@ const now = new Date();
 
 await pool.query(SCHEMA); // safe to repeat: only creates what is missing
 const rounds = await collectRounds(); // fetched first: it tells us whether a full collection is due
+// An empty database (first run, or the saved one was lost) is rebuilt from what is already published. Otherwise this does nothing.
+await seedIfEmpty(rounds.data, process.env.PREV_FILE ?? OUT);
 const gate = collectionDue(rounds.data, await db.lastRunAt(), now, force);
 console.log(`[collector] ${gate.due ? 'RUNNING' : 'skipping'}: ${gate.why}`);
 if (!gate.due) { await close(); process.exit(0); }
@@ -89,7 +92,9 @@ try {
     const lock = new Date(r.lockoutDate);
     const before = (await db.ranBefore(lock)) ? await db.playersAt(lock) : new Map<number, PlayerAt>();
     if (!before.size) { if (over) await db.saveRoundLines(r.id, r.roundNumber, true, {}); continue; } // never watched before kick-off: cannot be worked out, do not guess
-    const after = live ? nowAt : await db.playersAt(new Date(r.completedAt ?? now));
+    // Until the next gameweek locks, today's totals still belong to this one, so late-posted stats are picked up.
+    const nextLock = Math.min(...rounds.data.map((x) => new Date(x.lockoutDate).getTime()).filter((t) => t > lock.getTime()));
+    const after = live || now.getTime() < nextLock ? nowAt : await db.playersAt(new Date(nextLock));
     await db.saveRoundLines(r.id, r.roundNumber, over, roundLines(before, after));
   }
   } catch (e) { console.warn('[collector] gameweek stat lines skipped this run:', (e as Error).message); } // optional extra: never stops the main export
