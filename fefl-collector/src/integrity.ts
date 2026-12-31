@@ -156,6 +156,9 @@ export function reconcile(prev: any | null, next: any, opts: { now?: number; sta
   }
   if (prev.lg && (!next.lg || (next.lg.n ?? 0) < (prev.lg.n ?? 0))) { next.lg = prev.lg; bump('conceded'); }
 
+  // the count of gameweeks behind the opponent tables never drops (a rebuilt database has to start counting again)
+  if (next.meta?.rounds && prev.meta?.rounds) next.meta.rounds.attributed = Math.max(next.meta.rounds.attributed ?? 0, prev.meta.rounds.attributed ?? 0);
+
   if (R.errors.length) R.ok = false;
   next.meta = { ...(next.meta ?? {}), pending: newPend, integrity: { checked: true, prevAt: prev.meta?.generatedAt ?? null, carried: R.carried, warnings: R.warnings.slice(0, 30) } };
   return R;
