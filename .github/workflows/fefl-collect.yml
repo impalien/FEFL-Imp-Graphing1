@@ -22,7 +22,20 @@ jobs:
   collect:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # The database runs inside this job (free, no quota) and is carried between runs in the Actions cache.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: fefl
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d fefl"
+          --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
+      - name: Note the database container
+        run: echo "PG=${{ job.services.postgres.id }}" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           fetch-depth: 50
@@ -36,13 +49,42 @@ jobs:
       - name: Install
         working-directory: fefl-collector
         run: npm install --no-audit --no-fund
+      - name: Fetch the saved database
+        uses: actions/cache/restore@v4
+        with:
+          path: db/fefl.dump
+          key: fefl-db-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: fefl-db-
+      - name: Load the saved database
+        id: load
+        run: |
+          [ -s db/fefl.dump ] || { echo "No saved database: it will be rebuilt from the published export."; exit 0; }
+          if ! docker exec -i "$PG" pg_restore -U postgres -d fefl --no-owner --exit-on-error < db/fefl.dump; then
+            echo "::warning::saved database unreadable, rebuilding from the published export"
+            docker exec "$PG" dropdb -U postgres --force fefl && docker exec "$PG" createdb -U postgres fefl
+          fi
       - name: Collect and publish (red if nothing trustworthy was published)
         env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/fefl
           LIVE_URL: ${{ vars.LIVE_URL || 'https://fefl-live.impthealien2.workers.dev' }}
           PUBLISH_KEY: ${{ secrets.PUBLISH_KEY }}
           GH_PUSH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash fefl-collector/collect.sh
+
+      - name: Pack the database
+        id: pack
+        if: always() && steps.load.outcome == 'success'
+        run: |
+          mkdir -p db
+          docker exec "$PG" pg_dump -U postgres -Fc --exclude-table-data=raw_snapshots fefl > db/fefl.tmp
+          mv db/fefl.tmp db/fefl.dump
+          ls -lh db/fefl.dump
+      - name: Keep the database for the next run
+        if: always() && steps.pack.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: db/fefl.dump
+          key: fefl-db-${{ github.run_id }}-${{ github.run_attempt }}
 
       # Backup copy inside the repo (this is what rebuilds the site), at most every 6 hours.
       - name: Backup copy in the repo (at most every 6 hours)
