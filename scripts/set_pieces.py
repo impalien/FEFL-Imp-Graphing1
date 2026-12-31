@@ -1,5 +1,6 @@
 """Who takes penalties, corners and free kicks, read from ESPN's free match commentary. Writes data/set-pieces.json."""
-import json, re, sys, time, unicodedata, datetime as dt, urllib.request, os
+import json, re, sys, time, unicodedata, datetime as dt, urllib.request, urllib.error, os
+from concurrent.futures import ThreadPoolExecutor
 
 API = 'https://site.api.espn.com/apis/site/v2/sports/soccer/'
 OUT = 'data/set-pieces.json'
@@ -13,6 +14,11 @@ def get(url):
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'fefl-graphing'}), timeout=30) as r:
                 return json.load(r)
+        except urllib.error.HTTPError as e:
+            err = e
+            if e.code != 429 and e.code < 500:
+                break  # asking again will not change the answer
+            time.sleep(2 * (i + 1))
         except Exception as e:
             err = e
             time.sleep(2 * (i + 1))
@@ -66,56 +72,60 @@ def player_id(name, cid, players):
 def main():
     old = json.load(open(OUT)) if os.path.exists(OUT) else {}
     done = old.get('done', {})
-    today = dt.date.today()
-    d = START
-    with_text = new = 0
-    while d <= today:
-        end = min(d + dt.timedelta(days=13), today)
-        for lg in ('eng.2', 'eng.3', 'eng.4'):
-            board = get(f'{API}{lg}/scoreboard?dates={d:%Y%m%d}-{end:%Y%m%d}&limit=500') or {}
-            for ev in board.get('events', []):
-                if ev['id'] in done or not ev.get('status', {}).get('type', {}).get('completed'):
-                    continue
-                s = get(f'{API}{lg}/summary?event={ev["id"]}')
-                lines = [c.get('text', '') for c in (s or {}).get('commentary', [])]
-                if not lines:
-                    continue  # no commentary yet: try again next run
-                new += 1
-                done[ev['id']] = {'d': ev['date'], 'teams': [c['team']['displayName'] for c in ev['competitions'][0]['competitors']],
-                                  'ev': [x for t in lines for x in parse(t)]}
-                time.sleep(0.2)
-        d = end + dt.timedelta(days=1)
-    if not done:
-        sys.exit('No match commentary found at all: ESPN may have changed. Nothing written.')
-
     data = json.load(open('data/fefl-stats.json'))
     clubs, players = data['clubs'], data['players']
+    today = dt.date.today().isoformat()
+    # ESPN no longer accepts date ranges, so ask for one day at a time: only the days that had Fantasy EFL games
+    days = sorted({f[3][:10] for g in data['fx'] for f in g['g'] if f[3] and START.isoformat() <= f[3][:10] <= today})
+    asks = [(lg, day.replace('-', '')) for day in days for lg in ('eng.2', 'eng.3', 'eng.4')]
+    with ThreadPoolExecutor(6) as pool:
+        boards = list(pool.map(lambda a: get(f'{API}{a[0]}/scoreboard?dates={a[1]}'), asks))
+        if not any(boards):
+            sys.exit('ESPN refused every scoreboard request (see above). Nothing written.')
+        todo = {ev['id']: (lg, ev) for (lg, _), board in zip(asks, boards) for ev in (board or {}).get('events', [])
+                if ev['id'] not in done and ev.get('status', {}).get('type', {}).get('completed')}
+        summaries = pool.map(lambda x: get(f'{API}{x[0]}/summary?event={x[1]["id"]}'), todo.values())
+        new, sample = 0, ''
+        for (lg, ev), s in zip(todo.values(), summaries):
+            lines = [c.get('text', '') for c in (s or {}).get('commentary', [])]
+            if not lines:
+                continue  # no commentary yet: try again next run
+            new += 1
+            sample = sample or ' | '.join(lines[:8])
+            done[ev['id']] = {'d': ev['date'], 'teams': [c['team']['displayName'] for c in ev['competitions'][0]['competitors']],
+                              'ev': [x for t in lines for x in parse(t)]}
+    print(f'{len(days)} match days, {len(todo)} matches to read, {new} had commentary')
+    if not done:
+        sys.exit('No match commentary found. Nothing written.')
+    found = [x[2] for g in done.values() for x in g['ev']]
+    print('found:', {k: found.count(k) for k in 'PCFS'})
+    if not found:
+        sys.exit('Commentary was read but no set pieces were recognised. Sample: ' + sample[:900])
+
     games = {}
     for g in sorted(done.values(), key=lambda g: g['d'], reverse=True):
-        for t in g['teams']:
-            games.setdefault(t, []).append(g)
+        for cid in {club_id(t, clubs) for t in g['teams']} - {None}:
+            games.setdefault(cid, []).append(g)
     tags, missed = {}, set()
-    def tag(team, name, kind):
-        cid = club_id(team, clubs)
-        pid = cid and player_id(name, cid, players)
+    def tag(cid, name, kind):
+        pid = player_id(name, cid, players)
         if pid:
-            tags.setdefault(pid, [])
-            if kind not in tags[pid]:
+            if kind not in tags.setdefault(pid, []):
                 tags[pid].append(kind)
         else:
-            missed.add(f'{name} ({team})')
-    for team, gs in games.items():
-        ev = [x for g in gs[:15] for x in g['ev'] if x[0] == team]  # newest first
+            missed.add(f'{name} ({next((c["name"] for c in clubs if c["id"] == cid), cid)})')
+    for cid, gs in games.items():
+        ev = [x for g in gs[:15] for x in g['ev'] if club_id(x[0], clubs) == cid]  # newest first
         pens = [x[1] for x in ev if x[2] == 'P']
         if pens:
-            tag(team, pens[0], 'P')
+            tag(cid, pens[0], 'P')
         for kinds, label, need in (('C', 'C', 3), ('FS', 'F', 3)):
             names = [x[1] for x in ev if x[2] in kinds]
-            for n in set(names):
+            for n in sorted(set(names)):
                 if names.count(n) >= need and names.count(n) >= 0.2 * len(names):
-                    tag(team, n, label)
+                    tag(cid, n, label)
     for name, team in LONG_THROWS:
-        tag(team, name, 'T')
+        tag(club_id(team, clubs), name, 'T')
     json.dump({'updated': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds'), 'tags': tags, 'done': done},
               open(OUT, 'w'), separators=(',', ':'))
     print(f'{new} new matches read, {len(done)} in total, {len(tags)} players tagged')
