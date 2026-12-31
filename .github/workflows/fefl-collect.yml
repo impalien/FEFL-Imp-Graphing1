@@ -91,9 +91,13 @@ jobs:
         if: always()
         run: |
           [ -s snap-out/new-stats.json ] || exit 0   # only a freshly verified export is ever backed up
-          last=$(git log -1 --format=%ct -- data/fefl-stats.json 2>/dev/null || echo 0)
-          if [ $(( $(date +%s) - last )) -gt 21600 ]; then
-            git config user.name "fefl-collector"; git config user.email "actions@users.noreply.github.com"
-            git add data/fefl-stats.json
-            git diff --cached --quiet || { git commit -m "data: backup copy $(date -u +'%Y-%m-%d %H:%M')"; git pull --rebase; git push; }
-          fi
+          # Start from the newest main (this job may have waited behind another run), so there is nothing to conflict with.
+          git fetch -q origin "$GITHUB_REF_NAME" && git reset -q --hard FETCH_HEAD || { echo "::warning::backup copy skipped, could not fetch"; exit 0; }
+          last=$(git log -1 --format=%ct -- data/fefl-stats.json 2>/dev/null)
+          [ $(( $(date +%s) - ${last:-0} )) -gt 21600 ] || exit 0
+          cp snap-out/new-stats.json data/fefl-stats.json
+          git config user.name "fefl-collector"; git config user.email "actions@users.noreply.github.com"
+          git add data/fefl-stats.json
+          git diff --cached --quiet && exit 0
+          git commit -qm "data: backup copy $(date -u +'%Y-%m-%d %H:%M')"
+          git push -q || echo "::warning::backup copy not saved this time, a later run will"
