@@ -102,31 +102,42 @@ def main():
     if not found:
         sys.exit('Commentary was read but no set pieces were recognised. Sample: ' + sample[:900])
 
-    games = {}
-    for g in sorted(done.values(), key=lambda g: g['d'], reverse=True):
-        for cid in {club_id(t, clubs) for t in g['teams']} - {None}:
-            games.setdefault(cid, []).append(g)
-    tags, missed = {}, set()
-    def tag(cid, name, kind):
-        pid = player_id(name, cid, players)
-        if pid:
-            if kind not in tags.setdefault(pid, []):
-                tags[pid].append(kind)
-        else:
-            missed.add(f'{name} ({next((c["name"] for c in clubs if c["id"] == cid), cid)})')
-    for cid, gs in games.items():
-        ev = [x for g in gs[:15] for x in g['ev'] if club_id(x[0], clubs) == cid]  # newest first
-        pens = [x[1] for x in ev if x[2] == 'P']
-        if pens:
-            tag(cid, pens[0], 'P')
-        for kinds, label, need in (('C', 'C', 3), ('FS', 'F', 3)):
-            names = [x[1] for x in ev if x[2] in kinds]
-            for n in sorted(set(names)):
-                if names.count(n) >= need and names.count(n) >= 0.2 * len(names):
-                    tag(cid, n, label)
-    for name, team in LONG_THROWS:
-        tag(club_id(team, clubs), name, 'T')
-    json.dump({'updated': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds'), 'tags': tags, 'done': done},
+    missed = set()
+    def build(matches):
+        games = {}
+        for g in sorted(matches, key=lambda g: g['d'], reverse=True):
+            for cid in {club_id(t, clubs) for t in g['teams']} - {None}:
+                games.setdefault(cid, []).append(g)
+        tags = {}
+        def tag(cid, name, kind):
+            pid = player_id(name, cid, players)
+            if pid:
+                if kind not in tags.setdefault(pid, []):
+                    tags[pid].append(kind)
+            else:
+                missed.add(f'{name} ({next((c["name"] for c in clubs if c["id"] == cid), cid)})')
+        for cid, gs in games.items():
+            ev = [x for g in gs[:15] for x in g['ev'] if club_id(x[0], clubs) == cid]  # newest first
+            pens = [x[1] for x in ev if x[2] == 'P']
+            if pens:
+                tag(cid, pens[0], 'P')
+            for kinds, label, need in (('C', 'C', 3), ('FS', 'F', 3)):
+                names = [x[1] for x in ev if x[2] in kinds]
+                for n in sorted(set(names)):
+                    if names.count(n) >= need and names.count(n) >= 0.2 * len(names):
+                        tag(cid, n, label)
+        for name, team in LONG_THROWS:
+            tag(club_id(team, clubs), name, 'T')
+        return tags
+    # hist: who held each duty before each gameweek, so the app can learn their effect without hindsight
+    hist = {}
+    for g in data['fx']:
+        days_ = [f[3][:10] for f in g['g'] if f[3]]
+        if days_ and min(days_) <= today:
+            hist[g['n']] = build([m for m in done.values() if m['d'][:10] < min(days_)])
+    missed.clear()
+    tags = build(done.values())
+    json.dump({'updated': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds'), 'tags': tags, 'hist': hist, 'done': done},
               open(OUT, 'w'), separators=(',', ':'))
     print(f'{new} new matches read, {len(done)} in total, {len(tags)} players tagged')
     if missed:
