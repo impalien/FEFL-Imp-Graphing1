@@ -35,8 +35,6 @@ jobs:
           if git show FETCH_HEAD:fefl-stats.json > /tmp/fresh.json 2>/dev/null && [ -s /tmp/fresh.json ]; then cp /tmp/fresh.json data/fefl-stats.json; fi
       - name: Unit tests (maths and scraper safety rules)
         run: python scripts/test_model.py
-      - name: Betting odds for the coming games
-        run: python scripts/odds_scrape.py || echo "::warning::odds scrape failed, the last odds file stays"
       - name: Results, shots, corners, cards and odds
         run: python scripts/match_data.py
       - name: Fit the model, backtest it, write predictions
