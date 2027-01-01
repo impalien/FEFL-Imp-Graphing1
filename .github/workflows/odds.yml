@@ -1,7 +1,7 @@
 name: Betting odds
 on:
   schedule:
-    - cron: "20 7,13,18 * * *"   # three times a day, in the daytime (UTC)
+    - cron: "20 * * * *"   # every hour
   workflow_dispatch:
 permissions:
   contents: write
